@@ -1,0 +1,41 @@
+name: Publish to NPM
+
+on:
+  push:
+    tags:
+      - 'v*' # Triggers on semantic version tags (e.g., v1.1.0, v1.2.0-beta)
+
+permissions:
+  contents: write    # Required to create a GitHub Release
+  id-token: write    # REQUIRED for OIDC Trusted Publishing authentication
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      # Explicitly setting Node.js 24+ for performance & latest security features
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: 'https://registry.npmjs.org'
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Run Build
+        run: npm run build
+
+      # Optional: Add a step here to run unit/integration tests before publishing
+      # - name: Run Tests
+      #   run: npm test
+
+      - name: Publish to NPM Registry
+        # The --provenance flag generates the verifiable build path
+        # The --access public flag ensures scoped packages are published publicly by default
+        run: npm publish --provenance --access public

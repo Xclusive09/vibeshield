@@ -1,0 +1,33 @@
+name: Feature request
+description: Suggest a new capability or improvement for Vibeshield.
+title: "[Feature]: "
+labels:
+  - enhancement
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem being solved
+      description: What user or security problem does this address?
+      placeholder: Describe the pain point.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: What behavior or interface should Vibeshield add or change?
+      placeholder: Describe your proposed solution.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: What alternatives or workarounds did you evaluate?
+      placeholder: List alternatives and tradeoffs.
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Add links, examples, or screenshots if helpful.

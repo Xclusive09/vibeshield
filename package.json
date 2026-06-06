@@ -1,0 +1,90 @@
+{
+  "name": "@xclusive/vibeshield",
+  "version": "1.1.0",
+  "description": "Hybrid (AST + LLM) security scanner with multi-provider support for OpenAI, Anthropic, Google Gemini, and local Ollama",
+  "type": "module",
+  "main": "dist/index.js",
+  "bin": {
+    "vibeshield": "dist/index.js"
+  },
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "start": "node dist/index.js",
+    "scan": "node dist/index.js scan",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "prepare": "husky",
+    "prepublishOnly": "npm run lint && npm run typecheck && npm run build"
+  },
+  "keywords": [
+    "security",
+    "scanner",
+    "ast",
+    "llm",
+    "ai",
+    "cli",
+    "openai",
+    "anthropic",
+    "gemini",
+    "ollama",
+    "vulnerability",
+    "sast",
+    "appsec"
+  ],
+  "author": "xclusive <youremail@example.com>",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xclusive/vibeshield.git"
+  },
+  "bugs": {
+    "url": "https://github.com/xclusive/vibeshield/issues"
+  },
+  "homepage": "https://github.com/xclusive/vibeshield#readme",
+  "engines": {
+    "node": ">=18"
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@ai-sdk/anthropic": "^3.0.75",
+    "@ai-sdk/google": "^1.2.0",
+    "@ai-sdk/openai": "^3.0.61",
+    "@typescript-eslint/typescript-estree": "^8.0.0",
+    "ai": "^4.2.0",
+    "chalk": "^5.4.0",
+    "commander": "^12.1.0",
+    "dotenv": "^16.4.7",
+    "inquirer": "^13.4.2",
+    "ora": "^8.1.1",
+    "simple-git": "^3.27.0",
+    "zod": "^3.24.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^24.0.0",
+    "@typescript-eslint/types": "^8.0.0",
+    "eslint": "^10.3.0",
+    "eslint-config-prettier": "^10.1.8",
+    "husky": "^9.1.7",
+    "lint-staged": "^16.4.0",
+    "prettier": "^3.8.3",
+    "typescript-eslint": "^8.59.2",
+    "tsup": "^8.3.5",
+    "typescript": "^5.7.3"
+  },
+  "lint-staged": {
+    "*.{js,cjs,mjs,ts}": [
+      "prettier --write",
+      "eslint --fix"
+    ],
+    "*.{json,md,yml,yaml}": [
+      "prettier --write"
+    ]
+  }
+}
