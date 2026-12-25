@@ -23,17 +23,44 @@ export function removeDir(dir: string): void {
 export interface StubLlm {
   url: string;
   paths: string[];
+  /** The prompt text of every request, in order. */
+  prompts: string[];
   close: () => Promise<void>;
 }
 
+export interface StubLlmOptions {
+  /** Answer every request with HTTP 500. */
+  fail?: boolean;
+  packageVerdict?: 'malicious' | 'suspicious' | 'benign';
+  /** What the first-pass reviewer says. Default: vulnerable. */
+  investigate?: 'vulnerable' | 'safe';
+  /** Evidence the first-pass reviewer cites. */
+  evidence?: { file: string; line: number; note: string }[];
+  /** What the second-opinion reviewer says. Default: agree. */
+  revalidate?: 'agree' | 'disagree';
+  /** Deep review: the reply for each step, chosen by how many observations the prompt holds. */
+  agentScript?: Record<string, unknown>[];
+  /** Repo profile summary. */
+  summary?: Record<string, unknown>;
+}
+
+const AGENT_DEFAULTS = {
+  path: '',
+  startLine: 1,
+  query: '',
+  isVulnerable: false,
+  explanation: '',
+  remediation: '',
+  evidence: [],
+};
+
 /**
- * A minimal OpenAI-compatible chat-completions server (the dialect Ollama speaks).
- * With `fail` set, every request returns HTTP 500.
+ * A minimal OpenAI-compatible chat-completions server (the dialect Ollama speaks). It tells the
+ * request kinds apart by the property names in the JSON schema each one sends.
  */
-export async function startStubLlm(
-  options: { fail?: boolean; packageVerdict?: 'malicious' | 'suspicious' | 'benign' } = {},
-): Promise<StubLlm> {
+export async function startStubLlm(options: StubLlmOptions = {}): Promise<StubLlm> {
   const paths: string[] = [];
+  const prompts: string[] = [];
   const server: Server = createServer((req, res) => {
     let body = '';
     req.on('data', (chunk) => (body += chunk));
@@ -45,19 +72,51 @@ export async function startStubLlm(
         res.end(JSON.stringify({ error: { message: 'stub failure' } }));
         return;
       }
-      let answer: Record<string, unknown> = {
-        isVulnerable: true,
-        explanation: 'stub explanation',
-        remediation: 'stub fix',
-      };
-      if (body.includes('supply-chain')) {
+      const request = JSON.parse(body) as { messages: { content: unknown }[] };
+      const prompt = request.messages
+        .map((m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content)))
+        .join('\n');
+      prompts.push(prompt);
+      const asks = (property: string) => new RegExp(`"${property}":\\s*\\{`).test(body);
+
+      let answer: Record<string, unknown>;
+      if (asks('trustBoundaries')) {
+        answer = options.summary || {
+          purpose: 'stub purpose: a small web service',
+          architecture: 'stub architecture',
+          authApproach: 'stub auth: session cookies',
+          trustBoundaries: ['HTTP handlers'],
+          sensitiveAreas: ['src/db.ts'],
+        };
+      } else if (asks('action')) {
+        const step = (prompt.match(/STEP \d+ OBSERVATION:/g) || []).length;
+        const script = options.agentScript || [];
+        answer = {
+          ...AGENT_DEFAULTS,
+          ...(script[step] || {
+            action: 'final',
+            isVulnerable: true,
+            explanation: 'stub deep explanation',
+            remediation: 'stub fix',
+          }),
+        };
+      } else if (asks('verdict')) {
         answer = {
           verdict: options.packageVerdict || 'malicious',
           explanation: 'stub package review',
         };
-      } else if (body.includes('agreeWithFinding'))
-        answer = { agreeWithFinding: true, reasoning: 'stub' };
-      else if (body.includes('severity')) answer = { severity: 'P1', reasoning: 'stub' };
+      } else if (asks('agreeWithFinding')) {
+        answer = { agreeWithFinding: options.revalidate !== 'disagree', reasoning: 'stub' };
+      } else if (asks('severity')) {
+        answer = { severity: 'P1', reasoning: 'stub' };
+      } else {
+        answer = {
+          isVulnerable: options.investigate !== 'safe',
+          explanation: 'stub explanation',
+          remediation: 'stub fix',
+          evidence: options.evidence || [],
+        };
+      }
       res.end(
         JSON.stringify({
           id: 'stub',
@@ -81,6 +140,7 @@ export async function startStubLlm(
   return {
     url: `http://127.0.0.1:${port}`,
     paths,
+    prompts,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
 }

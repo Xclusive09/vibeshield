@@ -75,6 +75,14 @@ export function generateMarkdown(
       lines.push('```');
       lines.push(f.snippet);
       lines.push('```\n');
+      if (f.needsHumanReview) {
+        lines.push(`**Needs a human look:** ${f.needsHumanReview}\n`);
+      }
+      if (f.evidence && f.evidence.length > 0) {
+        lines.push('**Evidence:**');
+        for (const e of f.evidence) lines.push(`- \`${e.file}:${e.line}\` ${e.note}`);
+        lines.push('');
+      }
       lines.push('**Recommended Fix:**');
       lines.push('```');
       lines.push(f.recommendedFix);
@@ -163,6 +171,16 @@ export function generateSarif(findings: Finding[]): Record<string, unknown> {
             // Line-independent identity, so code scanning tracks a finding across edits.
             partialFingerprints: { 'vibeshield/v1': f.id },
           };
+          if (f.evidence && f.evidence.length > 0) {
+            result.relatedLocations = f.evidence.map((e, index) => ({
+              id: index + 1,
+              message: { text: e.note },
+              physicalLocation: {
+                artifactLocation: { uri: e.file.split('\\').join('/') },
+                region: { startLine: e.line },
+              },
+            }));
+          }
           if (f.status === 'SUPPRESSED') {
             result.suppressions = [
               { kind: 'inSource', justification: f.suppressionReason || 'no reason given' },
