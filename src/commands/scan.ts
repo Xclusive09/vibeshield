@@ -15,17 +15,23 @@ export const scanCommand = new Command('scan')
     '--force',
     'Re-scan even if a previous scan exists (kept for compatibility; scans are always fresh)',
   )
-  .action(async (path: string, opts: { rules?: string; force?: boolean }) => {
+  .option('--diff <git-ref>', 'Only scan files that differ from this git ref (for example main)')
+  .action(async (path: string, opts: { rules?: string; force?: boolean; diff?: string }) => {
     const targetPath = resolve(path);
     const rules = parseRules(opts.rules);
     const spinner = ora(`Scanning ${targetPath} with ${rules.length} rules...`).start();
 
     try {
-      const { config, candidates, fileCount } = scanStage(targetPath, rules);
+      const { config, candidates, suppressed, fileCount } = await scanStage(targetPath, rules, {
+        diff: opts.diff,
+      });
 
       spinner.succeed(
         `Scan complete. Found ${candidates.length} candidate site(s) across ${fileCount} file(s).`,
       );
+      if (suppressed.length > 0) {
+        spinner.info(`${suppressed.length} site(s) suppressed by vibeshield-ignore comments.`);
+      }
       spinner.info(`State saved to .vibeshield/data/${config.projectId}/files.json`);
 
       if (candidates.length > 0) {

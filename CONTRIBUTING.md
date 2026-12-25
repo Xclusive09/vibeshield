@@ -24,6 +24,14 @@ npm link
 
 You can now run the local CLI with `vibeshield --help`.
 
+4. Run the tests (needs Node 22.12 or newer):
+
+```bash
+npm test
+```
+
+`npm test` builds first, then runs the unit tests and the end-to-end tests. The end-to-end tests talk to a local stub server, so no API key is needed. Every new check needs one test for a case it must catch and one for a case it must not.
+
 ## Code Style
 
 This project uses ESLint and Prettier.
@@ -47,11 +55,13 @@ npm run typecheck
 Use short-lived feature branches and Conventional Commits.
 
 Branch naming:
+
 - `feature/<short-description>`
 - `bugfix/<short-description>`
 - `docs/<short-description>`
 
 Commit format:
+
 - `feat(scope): add x`
 - `fix(scope): resolve y`
 - `docs(scope): update z`

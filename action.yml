@@ -1,0 +1,100 @@
+name: Vibeshield Security Scan
+description: Run the Vibeshield hybrid (AST + LLM) security scanner and upload the results to GitHub code scanning.
+author: xclusive
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  path:
+    description: Directory to scan.
+    default: .
+  fail-on:
+    description: Fail the job when new findings at or above this severity exist (P0, P1, P2 or LOW). Empty never fails on findings.
+    default: ''
+  diff:
+    description: Only scan files that differ from this git ref (for example origin/main). Needs enough git history to reach it.
+    default: ''
+  provider:
+    description: LLM provider (openai, anthropic, gemini or ollama).
+    required: true
+  api-key:
+    description: API key for the provider. Pass a repository secret. Not needed for ollama.
+    default: ''
+  model:
+    description: Model used to review candidates. Empty uses the provider default.
+    default: ''
+  base-url:
+    description: Base URL for ollama or a compatible endpoint.
+    default: ''
+  version:
+    description: Version of @xclusive/vibeshield to run.
+    default: latest
+  upload-sarif:
+    description: Upload the SARIF report to GitHub code scanning (needs the security-events write permission).
+    default: 'true'
+
+outputs:
+  sarif-file:
+    description: Path of the SARIF report.
+    value: ${{ steps.scan.outputs.sarif-file }}
+  exit-code:
+    description: Vibeshield's exit code (0 clean, 1 error, 2 failed the fail-on threshold).
+    value: ${{ steps.scan.outputs.exit-code }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+
+    - id: scan
+      shell: bash
+      # Inputs reach the script through the environment, never by interpolation into the script.
+      env:
+        VS_PATH: ${{ inputs.path }}
+        VS_FAIL_ON: ${{ inputs.fail-on }}
+        VS_DIFF: ${{ inputs.diff }}
+        VS_PROVIDER: ${{ inputs.provider }}
+        VS_API_KEY: ${{ inputs.api-key }}
+        VS_MODEL: ${{ inputs.model }}
+        VS_BASE_URL: ${{ inputs.base-url }}
+        VS_VERSION: ${{ inputs.version }}
+      run: |
+        out="$RUNNER_TEMP/vibeshield"
+        mkdir -p "$out"
+
+        case "$VS_PROVIDER" in
+          openai) export OPENAI_API_KEY="$VS_API_KEY" ;;
+          anthropic) export ANTHROPIC_API_KEY="$VS_API_KEY" ;;
+          gemini) export GEMINI_API_KEY="$VS_API_KEY" ;;
+          ollama) ;;
+          *) echo "::error::Unknown provider '$VS_PROVIDER'"; exit 1 ;;
+        esac
+
+        args=(run "$VS_PATH" --provider "$VS_PROVIDER" --format all --output "$out/report")
+        [ -n "$VS_FAIL_ON" ] && args+=(--fail-on "$VS_FAIL_ON")
+        [ -n "$VS_DIFF" ] && args+=(--diff "$VS_DIFF")
+        [ -n "$VS_MODEL" ] && args+=(--model "$VS_MODEL")
+        [ -n "$VS_BASE_URL" ] && args+=(--base-url "$VS_BASE_URL")
+
+        code=0
+        npx --yes "@xclusive/vibeshield@$VS_VERSION" "${args[@]}" || code=$?
+
+        echo "sarif-file=$out/report.sarif.json" >> "$GITHUB_OUTPUT"
+        echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+        [ -f "$out/report.md" ] && cat "$out/report.md" >> "$GITHUB_STEP_SUMMARY"
+        # The exit code is applied after the upload step, so findings still reach code scanning.
+        exit 0
+
+    - if: ${{ inputs.upload-sarif == 'true' && hashFiles(format('{0}/vibeshield/report.sarif.json', runner.temp)) != '' }}
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ steps.scan.outputs.sarif-file }}
+        category: vibeshield
+
+    - shell: bash
+      env:
+        VS_EXIT: ${{ steps.scan.outputs.exit-code }}
+      run: exit "$VS_EXIT"

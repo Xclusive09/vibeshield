@@ -54,17 +54,17 @@ The fixes are merged but npm still serves 1.1.0.
 
 Goal: a new user gets a result from a single command, and a team can block a pull request on it.
 
-- [ ] `vibeshield` (or `vibeshield run`) runs scan, process, triage, revalidate and report in one go and prints findings in the terminal.
-- [ ] `--fail-on <severity>` sets a non-zero exit code when findings at or above that level exist.
-- [ ] `--diff <git-ref>` scans only files changed since that ref.
-- [ ] Stable finding IDs based on a hash of rule, file and code (not line numbers), so findings survive unrelated edits.
-- [ ] Baseline file: `vibeshield baseline` records current findings; later runs report only new ones.
-- [ ] Inline suppression comment (`vibeshield-ignore <rule> -- reason`), listed in the report.
-- [ ] Retries with backoff for LLM calls; `process` resumes from where it stopped.
-- [ ] Run `triage` and `revalidate` concurrently.
-- [ ] Verdict cache keyed by content hash and model.
-- [ ] Publish a GitHub Action that runs Vibeshield and uploads SARIF.
-- [ ] README: terminal screenshot and a sample report.
+- [x] `vibeshield` (or `vibeshield run`) runs scan, process, triage, revalidate and report in one go and prints findings in the terminal.
+- [x] `--fail-on <severity>` sets a non-zero exit code when findings at or above that level exist.
+- [x] `--diff <git-ref>` scans only files changed since that ref.
+- [x] Stable finding IDs based on a hash of rule, file and code (not line numbers), so findings survive unrelated edits.
+- [x] Baseline file: `vibeshield baseline` records current findings; later runs report only new ones.
+- [x] Inline suppression comment (`vibeshield-ignore <rule> -- reason`), listed in the report.
+- [x] Retries with backoff for LLM calls (done by the AI SDK, three attempts); `process` resumes from where it stopped (through the verdict cache).
+- [x] Run `triage` and `revalidate` concurrently.
+- [x] Verdict cache keyed by content hash and model.
+- [x] Publish a GitHub Action that runs Vibeshield and uploads SARIF.
+- [x] README: sample terminal output. (A real screenshot is still to add.)
 
 **Done when:** a repo can add the Action in under ten lines of YAML and have a pull request fail on a new P1 finding, while old findings in the baseline stay quiet.
 

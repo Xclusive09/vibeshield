@@ -5,7 +5,7 @@ import { VERSION } from '../src/version.js';
 
 function finding(overrides: Partial<Finding>): Finding {
   return {
-    id: 'raw-sql-src/db.ts:3',
+    id: 'aaaaaaaaaaaaaaaa',
     ruleId: 'raw-sql',
     filePath: 'src/db.ts',
     lineStart: 3,
@@ -100,5 +100,45 @@ describe('version', () => {
       version: string;
     };
     expect(VERSION).toBe(pkg.version);
+  });
+});
+
+describe('baseline and suppression in reports', () => {
+  const mixed: Finding[] = [
+    finding({ id: 'new0000000000000' }),
+    finding({ id: 'old0000000000000', baselined: true, severity: 'P1' }),
+    finding({ id: 'sup0000000000000', status: 'SUPPRESSED', suppressionReason: 'test fixture' }),
+  ];
+
+  it('gives every SARIF result a line-independent fingerprint', () => {
+    const run = (generateSarif(mixed) as { runs: { results: Record<string, unknown>[] }[] })
+      .runs[0];
+    expect(run.results.map((r) => r.partialFingerprints)).toEqual([
+      { 'vibeshield/v1': 'new0000000000000' },
+      { 'vibeshield/v1': 'old0000000000000' },
+      { 'vibeshield/v1': 'sup0000000000000' },
+    ]);
+  });
+
+  it('marks baselined and suppressed results instead of hiding them', () => {
+    const run = (generateSarif(mixed) as { runs: { results: Record<string, unknown>[] }[] })
+      .runs[0];
+    expect(run.results[0].baselineState).toBe('new');
+    expect(run.results[0].suppressions).toBeUndefined();
+    expect(run.results[1].baselineState).toBe('unchanged');
+    expect(run.results[1].suppressions).toEqual([
+      { kind: 'external', justification: 'In the Vibeshield baseline' },
+    ]);
+    expect(run.results[2].suppressions).toEqual([
+      { kind: 'inSource', justification: 'test fixture' },
+    ]);
+  });
+
+  it('separates them in the Markdown report', () => {
+    const md = generateMarkdown(mixed, 'abc123', 'now');
+    expect(md).toContain('**Confirmed:** 1 |');
+    expect(md).toContain('**In baseline:** 1 | **Suppressed:** 1');
+    expect(md).toContain('## In Baseline (known, not counted as new)');
+    expect(md).toContain('reason: test fixture');
   });
 });
