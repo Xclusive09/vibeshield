@@ -16,7 +16,16 @@ import {
   triageStage,
 } from '../pipeline.js';
 import type { Finding, Severity } from '../types/index.js';
-import { enforceFailOn, fail, spinnerHooks, toLlmOptions, type LlmFlags } from './shared.js';
+import {
+  addBudgetOptions,
+  enforceFailOn,
+  fail,
+  spinnerHooks,
+  toLlmOptions,
+  usageLine,
+  type LlmFlags,
+} from './shared.js';
+import { profileStage } from '../profile/index.js';
 
 const SEVERITY_COLOR: Record<Severity, (text: string) => string> = {
   P0: chalk.red.bold,
@@ -52,6 +61,12 @@ export function renderFindings(report: Finding[]): string {
           `  ${SEVERITY_COLOR[severity](severity.padEnd(3))}  ${f.ruleId.padEnd(20)} ${chalk.cyan(location(f))}  ${chalk.gray(f.id)}`,
         );
         lines.push(`       ${firstLine(f.vulnerabilityDescription)}`);
+        if (f.needsHumanReview) {
+          lines.push(chalk.yellow(`       Needs a human look: ${f.needsHumanReview}`));
+        }
+        for (const e of f.evidence || []) {
+          lines.push(chalk.gray(`       evidence: ${e.file}:${e.line}  ${firstLine(e.note, 120)}`));
+        }
       }
     }
   }
@@ -92,6 +107,9 @@ export function renderFindings(report: Finding[]): string {
 }
 
 interface RunFlags extends LlmFlags {
+  deep?: boolean;
+  maxSteps?: string;
+  profile?: boolean;
   rules?: string;
   format?: string;
   output?: string;
@@ -100,7 +118,7 @@ interface RunFlags extends LlmFlags {
   baseline?: string;
 }
 
-export const runCommand = new Command('run')
+export const runCommand = addBudgetOptions(new Command('run'))
   .description('Run the whole pipeline: scan, review, triage, revalidate and report (default)')
   .argument('[path]', 'Target directory', '.')
   .option(
@@ -118,6 +136,15 @@ export const runCommand = new Command('run')
   )
   .option('--diff <git-ref>', 'Only scan files that differ from this git ref (for example main)')
   .option('--baseline <file>', 'Baseline file (default: .vibeshield-baseline.json)')
+  .option(
+    '--deep',
+    'Let the reviewer read other files in the repository before deciding (more LLM calls)',
+  )
+  .option('--max-steps <n>', 'Most LLM calls per candidate in --deep mode (default: 6)')
+  .option(
+    '--profile',
+    'Build or refresh the repo profile first, so reviews know what the repo does',
+  )
   .option('--provider <provider>', 'LLM provider (openai, anthropic, gemini, ollama)')
   .option('--api-key <key>', 'API key for the LLM provider')
   .option('--model <model>', 'LLM model to use for investigation')
@@ -151,13 +178,25 @@ export const runCommand = new Command('run')
           ? createGateway({ ...toLlmOptions(flags), concurrency }, targetPath)
           : undefined;
 
+      if (ai && flags.profile) {
+        spinner.start('Building the repo profile...');
+        const built = await profileStage(targetPath, ai);
+        spinner.succeed(
+          `Profile: ${built.analyzed} file(s) analysed, ${built.reused} unchanged, summary ${built.summary}`,
+        );
+        if (built.note) spinner.warn(built.note);
+      }
+
       // 2. Review each candidate.
       if (ai) {
         spinner.start(
           `Reviewing ${scan.candidates.length} candidate(s) with ${ai.getProviderInfo()}...`,
         );
       }
-      const review = await processStage(targetPath, ai, concurrency, hooks);
+      const review = await processStage(targetPath, ai, concurrency, hooks, {
+        deep: flags.deep,
+        maxSteps: flags.maxSteps ? parseInt(flags.maxSteps, 10) : undefined,
+      });
       if (review.total > 0 && review.failures.length === review.total) {
         spinner.fail(
           `Review failed: ${review.total}/${review.total} candidate(s) could not be reviewed. First error: ${review.failures[0]}`,
@@ -210,12 +249,7 @@ export const runCommand = new Command('run')
         console.info(renderFindings(result.report));
       }
 
-      if (ai) {
-        const { calls, cacheHits, inputTokens, outputTokens } = ai.usage;
-        console.info(
-          `${chalk.bold('LLM:')} ${calls} call(s), ${cacheHits} answered from cache, ${inputTokens} input and ${outputTokens} output tokens`,
-        );
-      }
+      if (ai) console.info(`${chalk.bold('LLM:')} ${usageLine(ai)}`);
 
       if (result.written.length > 0) {
         console.info(`\n${chalk.bold('Reports:')}`);

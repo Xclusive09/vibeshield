@@ -25,6 +25,11 @@ export interface CandidateSite {
   context: string;
   /** Set when a `vibeshield-ignore` comment covers this site. */
   suppression?: { reason: string };
+  /**
+   * The context contains text that reads like instructions to an automated reviewer. A model
+   * verdict of "safe" is not trusted for such a site.
+   */
+  injectionSuspected?: string;
 }
 
 export interface Finding {
@@ -43,6 +48,10 @@ export interface Finding {
   baselined?: boolean;
   /** The reason given in the `vibeshield-ignore` comment, for SUPPRESSED findings. */
   suppressionReason?: string;
+  /** Files and lines the reviewer relied on. Only locations it was actually shown are kept. */
+  evidence?: Evidence[];
+  /** Why a person should look at this, when a model verdict was not trusted. */
+  needsHumanReview?: string;
 }
 
 export interface ScanState {
@@ -76,10 +85,17 @@ export interface AstRule {
   check: (node: import('@typescript-eslint/types').TSESTree.Node) => boolean;
 }
 
+export interface Evidence {
+  file: string;
+  line: number;
+  note: string;
+}
+
 export interface AiInvestigateResult {
   isVulnerable: boolean;
   explanation: string;
   remediation: string;
+  evidence: Evidence[];
 }
 
 export interface TriageResult {

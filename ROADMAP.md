@@ -8,17 +8,17 @@ Vibeshield should become a repo-aware security reviewer for any programming lang
 2. find malicious or compromised packages in what you install,
 3. understand what a specific repo is supposed to do, and flag code or changes that do not fit.
 
-## Where we are today (1.1.1)
+## Where we are today (1.4.0)
 
-| Area               | State                                                                             |
-| ------------------ | --------------------------------------------------------------------------------- |
-| Languages          | JavaScript and TypeScript only                                                    |
-| Rules              | Six, written as TypeScript code                                                   |
-| LLM review         | Works for OpenAI, Anthropic, Gemini and Ollama; sees about 20 lines per candidate |
-| Dependencies       | Not checked                                                                       |
-| Repo understanding | None                                                                              |
-| Usage              | Five separate commands; no CI mode                                                |
-| Quality            | 32 tests, CI on pull requests                                                     |
+| Area               | State                                                                                                              |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| Languages          | JavaScript and TypeScript only for code rules; dependency checks cover seven ecosystems                            |
+| Rules              | Six, written as TypeScript code                                                                                    |
+| LLM review         | OpenAI, Anthropic, Gemini and Ollama; sees the enclosing function and imports, or reads across files with `--deep` |
+| Dependencies       | Known vulnerabilities and malicious packages via OSV; behaviour and version-diff checks for npm                    |
+| Repo understanding | Cached repo profile used as review background                                                                      |
+| Usage              | One command, `--fail-on`, baseline, suppressions, GitHub Action                                                    |
+| Quality            | Unit and end-to-end tests, CI on pull requests                                                                     |
 
 ## How to read this roadmap
 
@@ -97,13 +97,13 @@ Goal: catch known-bad and suspicious packages before they are trusted. New comma
 
 Goal: the reviewer knows what this specific repo does, and can follow code across files.
 
-- [ ] `vibeshield profile` builds a cached repo profile in `.vibeshield/profile.json`: languages, frameworks, entry points, how authentication is done, data stores, outbound network calls, where secrets come from.
-- [ ] Profile refresh: rebuild only the parts affected by changed files.
-- [ ] Replace the fixed 20-line context with the enclosing function, its imports, and the relevant part of the profile.
-- [ ] Agentic review: give the model read-only tools (read file, search text, list references) with a step limit and a cost limit per finding.
-- [ ] Evidence in findings: each confirmed finding lists the files and lines the model relied on.
-- [ ] Cost report at the end of each run (calls, tokens, estimated spend) and a `--max-cost` limit.
-- [ ] Prompt-injection tests: fixtures containing text that tries to talk the reviewer out of a finding.
+- [x] `vibeshield profile` builds a cached repo profile in `.vibeshield/profile.json`: languages, frameworks, entry points, how authentication is done, data stores, outbound network calls, where secrets come from.
+- [x] Profile refresh: rebuild only the parts affected by changed files.
+- [x] Replace the fixed 20-line context with the enclosing function, its imports, and the relevant part of the profile.
+- [x] Agentic review: give the model read-only tools (read file, search text, list references) with a step limit and a cost limit per finding. (Opt-in with `--deep`.)
+- [x] Evidence in findings: each confirmed finding lists the files and lines the model relied on.
+- [x] Cost report at the end of each run (calls, tokens, estimated spend) and a `--max-cost` limit. (Spend is estimated from prices the user supplies; `--max-tokens` works without them.)
+- [x] Prompt-injection tests: fixtures containing text that tries to talk the reviewer out of a finding.
 
 **Done when:** on a fixture repo where the dangerous value crosses two files, the finding is confirmed with the correct path, and the injection fixtures do not flip any verdict.
 

@@ -1,6 +1,6 @@
 {
   "name": "@xclusive/vibeshield",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Hybrid (AST + LLM) security scanner with multi-provider support for OpenAI, Anthropic, Google Gemini, and local Ollama",
   "type": "module",
   "main": "dist/index.js",

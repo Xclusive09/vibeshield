@@ -4,17 +4,22 @@ import ora from 'ora';
 import { getProjectDir, loadConfig, readStateFile } from '../config.js';
 import { createGateway, processStage, resolveConcurrency } from '../pipeline.js';
 import type { ScanState } from '../types/index.js';
-import { fail, llmFlags, spinnerHooks, toLlmOptions } from './shared.js';
+import { addBudgetOptions, fail, llmFlags, spinnerHooks, toLlmOptions } from './shared.js';
 
-export const processCommand = new Command('process')
+export const processCommand = addBudgetOptions(new Command('process'))
   .description('Run LLM investigation on candidate sites to generate findings')
   .argument('[path]', 'Target directory', '.')
   .option('--provider <provider>', 'LLM provider (openai, anthropic, gemini, ollama)')
   .option('--api-key <key>', 'API key for the LLM provider')
   .option('--model <model>', 'LLM model to use for investigation')
   .option('-c, --concurrency <n>', 'Max concurrent AI requests')
+  .option('--deep', 'Let the reviewer read other files in the repository before deciding')
+  .option('--max-steps <n>', 'Most LLM calls per candidate in --deep mode (default: 6)')
   .action(async (path: string, _localOpts: unknown, command: Command) => {
-    const flags = llmFlags(command);
+    const flags = llmFlags(command) as ReturnType<typeof llmFlags> & {
+      deep?: boolean;
+      maxSteps?: string;
+    };
     const targetPath = resolve(path);
     const config = loadConfig({ targetPath });
     const projectDir = getProjectDir(config.targetPath, config.projectId);
@@ -33,7 +38,10 @@ export const processCommand = new Command('process')
         `Processing ${scanState.candidates.length} candidates with ${ai.getProviderInfo()}...`,
       ).start();
 
-      const result = await processStage(targetPath, ai, concurrency, spinnerHooks(spinner));
+      const result = await processStage(targetPath, ai, concurrency, spinnerHooks(spinner), {
+        deep: flags.deep,
+        maxSteps: flags.maxSteps ? parseInt(flags.maxSteps, 10) : undefined,
+      });
       const counts = `${result.suspects} suspect(s), ${result.falsePositives} filtered as false positive(s).`;
 
       if (result.failures.length > 0) {

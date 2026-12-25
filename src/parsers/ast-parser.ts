@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { parse } from '@typescript-eslint/typescript-estree';
 import type { TSESTree } from '@typescript-eslint/typescript-estree';
 import type { AstRule, CandidateSite } from '../types/index.js';
+import { detectInjection } from '../review/injection.js';
 import { rawSqlRule } from './rules/raw-sql.js';
 import { missingValidationRule } from './rules/missing-validation.js';
 import { unsafeEvalRule } from './rules/unsafe-eval.js';
@@ -61,22 +62,80 @@ function collectFiles(dir: string, files: string[] = []): string[] {
   return files;
 }
 
-function getLines(
-  source: string,
+const FUNCTION_TYPES = new Set([
+  'FunctionDeclaration',
+  'FunctionExpression',
+  'ArrowFunctionExpression',
+  'MethodDefinition',
+]);
+const MAX_FUNCTION_LINES = 120;
+const WINDOW = 40;
+const MAX_IMPORT_LINES = 30;
+
+/** Line range of the function around `node`, skipping one-line callbacks to reach a useful scope. */
+function enclosingFunction(node: TSESTree.Node): { start: number; end: number } | undefined {
+  let current: TSESTree.Node | undefined = node.parent;
+  let found: { start: number; end: number } | undefined;
+  while (current) {
+    if (FUNCTION_TYPES.has(current.type) && current.loc) {
+      found = { start: current.loc.start.line, end: current.loc.end.line };
+      // A tiny arrow function tells the reviewer nothing: keep climbing.
+      if (found.end - found.start >= 3) return found;
+    }
+    current = current.parent;
+  }
+  return found;
+}
+
+/**
+ * What the reviewer sees for a flagged line: the file's imports, then the enclosing function (or
+ * a window around the line when there is none, or the function is very long), with line numbers.
+ */
+export function buildContext(
+  lines: string[],
   lineNum: number,
-  context: number = 10,
+  scope?: { start: number; end: number },
 ): { snippet: string; context: string } {
-  const lines = source.split('\n');
-  const start = Math.max(0, lineNum - 1 - context);
-  const end = Math.min(lines.length, lineNum - 1 + context);
-
   const snippet = lines[lineNum - 1] || '';
-  const contextLines = lines
-    .slice(start, end)
-    .map((l, i) => `${start + i + 1}: ${l}`)
-    .join('\n');
+  let start: number;
+  let end: number;
+  let label: string;
 
-  return { snippet, context: contextLines };
+  if (scope && scope.end - scope.start + 1 <= MAX_FUNCTION_LINES) {
+    ({ start, end } = scope);
+    label = `enclosing function, lines ${start}-${end}`;
+  } else {
+    const low = scope ? scope.start : 1;
+    const high = scope ? scope.end : lines.length;
+    const radius = scope ? WINDOW : 15;
+    start = Math.max(low, lineNum - radius);
+    end = Math.min(high, lineNum + radius);
+    label = scope
+      ? `part of a long function (lines ${scope.start}-${scope.end}), showing ${start}-${end}`
+      : `no enclosing function, showing lines ${start}-${end}`;
+  }
+
+  const numbered = (from: number, to: number) =>
+    lines
+      .slice(from - 1, to)
+      .map((text, i) => `${from + i}: ${text}`)
+      .join('\n');
+
+  const imports: string[] = [];
+  for (let i = 0; i < lines.length && imports.length < MAX_IMPORT_LINES; i++) {
+    const inShown = i + 1 >= start && i + 1 <= end;
+    if (
+      !inShown &&
+      /^\s*(?:import\s|export\s+.*\sfrom\s|(?:const|let|var)\s+.*=\s*require\()/.test(lines[i])
+    ) {
+      imports.push(`${i + 1}: ${lines[i]}`);
+    }
+  }
+
+  const parts: string[] = [];
+  if (imports.length > 0) parts.push(`// imports\n${imports.join('\n')}`);
+  parts.push(`// ${label}\n${numbered(start, end)}`);
+  return { snippet, context: parts.join('\n\n') };
 }
 
 function traverseAst(
@@ -86,6 +145,7 @@ function traverseAst(
   source: string,
 ): CandidateSite[] {
   const candidates: CandidateSite[] = [];
+  const lines = source.split('\n');
 
   function visit(node: TSESTree.Node) {
     for (const rule of rules) {
@@ -94,7 +154,7 @@ function traverseAst(
           const loc = node.loc;
           if (!loc) continue;
 
-          const { snippet, context } = getLines(source, loc.start.line);
+          const { snippet, context } = buildContext(lines, loc.start.line, enclosingFunction(node));
 
           candidates.push({
             id: '',
@@ -220,6 +280,9 @@ export function scanDirectory(
         const occurrence = seen.get(key) || 0;
         seen.set(key, occurrence + 1);
         candidate.id = fingerprint(candidate.ruleId, relPath, candidate.snippet, occurrence);
+
+        const injection = detectInjection(candidate.context);
+        if (injection) candidate.injectionSuspected = injection;
 
         const suppression = findSuppression(lines, candidate.lineStart, candidate.ruleId);
         if (suppression) {

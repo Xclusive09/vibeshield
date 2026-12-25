@@ -27,6 +27,8 @@ Examples:
   $ vibeshield baseline                # Accept current findings as known
   $ vibeshield deps                    # Check dependencies for known-bad and suspicious packages
   $ vibeshield deps --diff main        # Also review packages changed since main
+  $ vibeshield profile                 # Learn what the repo does; later runs use it
+  $ vibeshield run --deep              # Let the reviewer follow code across files
 
 Pipeline stages (run does all five; each can also be run on its own):
   scan → process → triage → revalidate → report
@@ -57,6 +59,7 @@ import { initCommand } from './commands/init.js';
 import { runCommand } from './commands/run.js';
 import { baselineCommand } from './commands/baseline.js';
 import { depsCommand } from './commands/deps.js';
+import { profileCommand } from './commands/profile.js';
 
 program.addCommand(runCommand, { isDefault: true });
 program.addCommand(initCommand);
@@ -67,5 +70,6 @@ program.addCommand(revalidateCommand);
 program.addCommand(reportCommand);
 program.addCommand(baselineCommand);
 program.addCommand(depsCommand);
+program.addCommand(profileCommand);
 
 program.parse();

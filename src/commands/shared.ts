@@ -1,4 +1,5 @@
 import type { Command } from 'commander';
+import type { AiGateway } from '../services/ai-gateway-v2.js';
 import type { Ora } from 'ora';
 import {
   evaluatePolicy,
@@ -19,6 +20,10 @@ export interface LlmFlags {
   concurrency?: string;
   /** Commander turns --no-cache into cache: false. */
   cache?: boolean;
+  maxTokens?: string;
+  maxCost?: string;
+  priceInput?: string;
+  priceOutput?: string;
 }
 
 /**
@@ -29,6 +34,15 @@ export function llmFlags(command: Command): LlmFlags {
   return command.optsWithGlobals<LlmFlags>();
 }
 
+function positiveNumber(value: string | undefined, flag: string): number | undefined {
+  if (value === undefined || value === '') return undefined;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    throw new StageError(`${flag} must be a number, got '${value}'.`);
+  }
+  return parsed;
+}
+
 export function toLlmOptions(flags: LlmFlags): LlmOptions {
   return {
     provider: flags.provider as LlmProvider | undefined,
@@ -37,6 +51,18 @@ export function toLlmOptions(flags: LlmFlags): LlmOptions {
     triageModel: flags.triageModel,
     baseUrl: flags.baseUrl,
     noCache: flags.cache === false,
+    budget: {
+      maxTokens: positiveNumber(flags.maxTokens, '--max-tokens'),
+      maxCostUsd: positiveNumber(flags.maxCost, '--max-cost'),
+      priceInput: positiveNumber(
+        flags.priceInput ?? process.env.VIBESHIELD_PRICE_INPUT,
+        '--price-input',
+      ),
+      priceOutput: positiveNumber(
+        flags.priceOutput ?? process.env.VIBESHIELD_PRICE_OUTPUT,
+        '--price-output',
+      ),
+    },
   };
 }
 
@@ -74,4 +100,26 @@ export function enforceFailOn(report: Finding[], failOn?: string): void {
   }
   console.error(`\nFailed --fail-on ${failOn.toUpperCase()}: ${reasons.join(' and ')}.`);
   process.exit(POLICY_EXIT_CODE);
+}
+
+/** One line on what the run cost: calls, cache hits, tokens, and dollars when prices are known. */
+export function usageLine(ai: AiGateway): string {
+  const { calls, cacheHits, inputTokens, outputTokens } = ai.usage;
+  const cost = ai.estimatedCost();
+  return (
+    `${calls} call(s), ${cacheHits} answered from cache, ${inputTokens} input and ${outputTokens} output tokens` +
+    (cost === undefined ? '' : `, about $${cost.toFixed(4)}`)
+  );
+}
+
+/** Flags shared by every command that reviews code with an LLM. */
+export function addBudgetOptions(command: Command): Command {
+  return command
+    .option('--max-tokens <n>', 'Stop asking the LLM once this many tokens were used in this run')
+    .option(
+      '--max-cost <usd>',
+      'Stop asking the LLM once the estimated spend reaches this many US dollars',
+    )
+    .option('--price-input <usd>', 'Price per million input tokens, for cost estimates')
+    .option('--price-output <usd>', 'Price per million output tokens, for cost estimates');
 }

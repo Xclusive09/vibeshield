@@ -15,8 +15,12 @@ import { generateMarkdown, generateSarif } from './report-formats.js';
 import { AiGateway, type AiGatewayOptions } from './services/ai-gateway-v2.js';
 import { ConfigManager } from './services/config-manager.js';
 import { changedFilesSince, getGitAuthorForFile, isGitRepo } from './services/git-context.js';
+import { loadProfile, profileExcerpt } from './profile/index.js';
+import { deepReview } from './review/agent.js';
+import { injectionNote } from './review/injection.js';
 import type {
   CandidateSite,
+  Evidence,
   Finding,
   ScanState,
   Severity,
@@ -165,12 +169,44 @@ function baseFinding(candidate: CandidateSite) {
   };
 }
 
+export interface ProcessOptions {
+  /** Let the reviewer read other files in the repository before deciding. Costs more calls. */
+  deep?: boolean;
+  /** Upper bound on LLM calls per candidate in deep mode. */
+  maxSteps?: number;
+}
+
+/**
+ * Keep only evidence the reviewer could actually have seen: the flagged file, or a file it read
+ * in deep mode. Anything else is a guess and is dropped.
+ */
+export function validateEvidence(
+  evidence: Evidence[],
+  candidate: CandidateSite,
+  filesRead: string[] = [],
+): Evidence[] {
+  const norm = (path: string) => path.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+  const flagged = norm(candidate.filePath);
+  const allowed = new Set(filesRead.map(norm));
+  const kept: Evidence[] = [];
+  for (const item of evidence) {
+    const file = norm(item.file);
+    const inFlagged =
+      file === flagged || flagged.endsWith(`/${file}`) || file.endsWith(`/${flagged}`);
+    if (!Number.isInteger(item.line) || item.line < 1) continue;
+    if (inFlagged) kept.push({ file: flagged, line: item.line, note: item.note });
+    else if (allowed.has(file)) kept.push({ file, line: item.line, note: item.note });
+  }
+  return kept.slice(0, 8);
+}
+
 /** `ai` may be omitted when the scan produced no candidates: nothing needs a review then. */
 export async function processStage(
   targetPath: string,
   ai: AiGateway | undefined,
   concurrency: number,
   hooks: StageHooks = {},
+  options: ProcessOptions = {},
 ): Promise<ProcessResult> {
   const { config, projectDir } = projectDirFor(targetPath);
   const scanState = readStateFile<ScanState>(projectDir, 'files.json');
@@ -179,6 +215,7 @@ export async function processStage(
     throw new StageError('An LLM provider is required to review candidates.');
   }
   const useGit = candidates.length > 0 && (await isGitRepo());
+  const profile = loadProfile(targetPath);
 
   const failures: string[] = [];
   let done = 0;
@@ -186,18 +223,45 @@ export async function processStage(
   const findings = await mapLimit(candidates, concurrency, async (candidate): Promise<Finding> => {
     let finding: Finding;
     try {
-      const result = await ai!.investigate(
-        candidate.filePath,
-        candidate.ruleId,
-        candidate.snippet,
-        candidate.context,
-      );
+      const background = profile ? profileExcerpt(profile, candidate.filePath) : undefined;
+      let filesRead: string[] = [];
+      let planted = candidate.injectionSuspected;
+      let result;
+      if (options.deep) {
+        const deep = await deepReview(ai!, targetPath, candidate, {
+          profile: background,
+          maxSteps: options.maxSteps,
+        });
+        filesRead = deep.filesRead;
+        planted ||= deep.injectionSuspected;
+        result = deep;
+      } else {
+        result = await ai!.investigate(
+          candidate.filePath,
+          candidate.ruleId,
+          candidate.snippet,
+          candidate.context,
+          background,
+        );
+      }
+
       finding = {
         ...baseFinding(candidate),
         vulnerabilityDescription: result.explanation,
         recommendedFix: result.remediation,
         status: result.isVulnerable ? 'SUSPECT' : 'FALSE_POSITIVE',
       };
+      const evidence = validateEvidence(result.evidence, candidate, filesRead);
+      if (evidence.length > 0) finding.evidence = evidence;
+
+      if (planted) {
+        // The code talks to the reviewer. Whatever the model said, a person has to look.
+        finding.needsHumanReview = injectionNote(planted);
+        if (!result.isVulnerable) {
+          finding.status = 'SUSPECT';
+          finding.vulnerabilityDescription = `The reviewer judged this safe, but that verdict is not trusted. Reviewer's reasoning: ${result.explanation}`;
+        }
+      }
       if (useGit) {
         finding.gitAuthor = await getGitAuthorForFile(candidate.filePath, candidate.lineStart);
       }
@@ -325,8 +389,15 @@ export async function revalidateStage(
     throw new StageError('An LLM provider is required to revalidate suspect findings.');
   }
   let done = 0;
+  const profile = loadProfile(targetPath);
 
   await mapLimit(suspects, options.concurrency || 1, async (finding) => {
+    if (finding.needsHumanReview) {
+      // A second model opinion could be steered by the same planted text: do not ask for one.
+      finding.status = 'CONFIRMED';
+      hooks.progress?.(`Revalidated ${++done}/${suspects.length} - ${finding.filePath}`);
+      return;
+    }
     try {
       const result = await ai!.revalidate(
         finding.ruleId,
@@ -335,6 +406,7 @@ export async function revalidateStage(
         finding.recommendedFix,
         finding.snippet,
         contextById.get(finding.id) || '',
+        profile ? profileExcerpt(profile, finding.filePath) : undefined,
       );
       if (result.agreeWithFinding) {
         finding.status = 'CONFIRMED';
