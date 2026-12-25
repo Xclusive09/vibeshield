@@ -65,6 +65,97 @@ Supported providers:
 - Gemini
 - Ollama
 
+## Using it in CI
+
+`run` is built to gate pull requests:
+
+```bash
+vibeshield run --fail-on P1          # exit 2 if a new P0 or P1 finding exists
+vibeshield run --diff origin/main    # only scan files changed since main
+```
+
+Exit codes:
+
+| Code | Meaning                                                                  |
+| ---- | ------------------------------------------------------------------------ |
+| 0    | Finished, and nothing broke the `--fail-on` threshold                    |
+| 1    | The tool could not do its job (bad configuration, every LLM call failed) |
+| 2    | Finished, but failed the `--fail-on` threshold                           |
+
+`--fail-on` also fails when a candidate could not be reviewed (for example the LLM call errored): an unreviewed site is not a clean one.
+
+### GitHub Action
+
+```yaml
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  vibeshield:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Xclusive09/vibeshield@main
+        with:
+          provider: gemini
+          api-key: ${{ secrets.GEMINI_API_KEY }}
+          fail-on: P1
+```
+
+The action writes the report to the job summary and uploads SARIF to GitHub code scanning. Add `diff: origin/main` (with `fetch-depth: 0` on checkout) to scan only changed files.
+
+### Adopting it on an existing codebase
+
+Record today's findings as known, commit the file, and from then on only new findings count:
+
+```bash
+vibeshield run
+vibeshield baseline      # writes .vibeshield-baseline.json; commit it
+```
+
+Baselined findings stay in every report, marked as known, but never fail a run. Findings are identified by a hash of the rule, the file path and the flagged code, not the line number, so they stay matched when unrelated lines move.
+
+### Silencing a single site
+
+Put a comment on the flagged line, or alone on the line above it:
+
+```ts
+// vibeshield-ignore raw-sql -- table name comes from a fixed allow-list
+db.query(`select * from ${table}`);
+```
+
+Leave the rule name out (or use `all`) to silence every rule on that line. Suppressed sites are never sent to the LLM, and they are listed in every report with the reason given, so a suppression cannot hide quietly.
+
+### Cost
+
+LLM answers are cached in `.vibeshield/cache/` by provider, model and exact prompt. Re-running on unchanged code makes no LLM calls, and an interrupted run picks up where it stopped. Use `--no-cache` to ask again. Each run prints how many calls it made and how many tokens it used.
+
+### Sample output
+
+An illustrative run:
+
+```text
+✔ Scan: 3 candidate site(s) in 2 file(s), 6 rules, 41 file(s) scanned
+✔ Review: 2 suspect(s), 1 false positive(s)
+✔ Triage: P0 1, P2 1
+✔ Revalidate: 2 confirmed, 0 more dismissed
+
+Findings
+  P0   raw-sql              src/users/repo.ts:42  9c1f0a7d2b6e4f31
+       The id parameter comes straight from the request and is interpolated into the query.
+  P2   insecure-random      src/auth/reset.ts:17  5e0b8d3a1c7f9e22
+       Math.random() is used to build a password reset token.
+
+Summary: 2 confirmed (P0 1, P2 1), 1 dismissed as false positive, 0 not reviewed
+LLM: 7 call(s), 0 answered from cache, 5210 input and 880 output tokens
+
+Reports:
+  .vibeshield/data/3f9a1c2b7d10/report.md
+  .vibeshield/data/3f9a1c2b7d10/report.json
+  .vibeshield/data/3f9a1c2b7d10/report.sarif.json
+```
+
 ## CLI Commands Reference
 
 | Command    | Description                                                               |
