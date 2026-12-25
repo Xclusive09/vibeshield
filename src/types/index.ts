@@ -1,8 +1,9 @@
-export type Severity = "P0" | "P1" | "P2" | "LOW";
+export type Severity = 'P0' | 'P1' | 'P2' | 'LOW';
 
-export type FindingStatus = "SUSPECT" | "CONFIRMED" | "FALSE_POSITIVE";
+// UNREVIEWED: the AST flagged the site but the LLM call failed, so nobody has judged it yet.
+export type FindingStatus = 'SUSPECT' | 'CONFIRMED' | 'FALSE_POSITIVE' | 'UNREVIEWED';
 
-export type LlmProvider = "openai" | "anthropic" | "gemini" | "ollama";
+export type LlmProvider = 'openai' | 'anthropic' | 'gemini' | 'ollama';
 
 export interface CandidateSite {
   filePath: string;
@@ -51,7 +52,7 @@ export interface AstRule {
   id: string;
   name: string;
   description: string;
-  check: (node: import("@typescript-eslint/types").TSESTree.Node) => boolean;
+  check: (node: import('@typescript-eslint/types').TSESTree.Node) => boolean;
 }
 
 export interface AiInvestigateResult {

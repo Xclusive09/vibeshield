@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 
-export type LlmProvider = "openai" | "anthropic" | "gemini" | "ollama";
+export type LlmProvider = 'openai' | 'anthropic' | 'gemini' | 'ollama';
 
 export interface VibeshieldUserConfig {
   provider: LlmProvider;
@@ -13,8 +13,8 @@ export interface VibeshieldUserConfig {
   concurrency: number;
 }
 
-const CONFIG_DIR = join(homedir(), ".config", "vibeshield");
-const CONFIG_FILE = join(CONFIG_DIR, "config.json");
+const CONFIG_DIR = join(homedir(), '.config', 'vibeshield');
+const CONFIG_FILE = join(CONFIG_DIR, 'config.json');
 
 export class ConfigManager {
   /**
@@ -41,10 +41,13 @@ export class ConfigManager {
       if (!existsSync(CONFIG_FILE)) {
         return null;
       }
-      const content = readFileSync(CONFIG_FILE, "utf-8");
+      const content = readFileSync(CONFIG_FILE, 'utf-8');
       return JSON.parse(content) as VibeshieldUserConfig;
     } catch (error) {
-      console.warn("Warning: Failed to load config file:", error instanceof Error ? error.message : String(error));
+      console.warn(
+        'Warning: Failed to load config file:',
+        error instanceof Error ? error.message : String(error),
+      );
       return null;
     }
   }
@@ -55,11 +58,19 @@ export class ConfigManager {
   static saveConfig(config: VibeshieldUserConfig): void {
     this.ensureConfigDir();
     try {
-      writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2), "utf-8");
-    } catch (error) {
-      throw new Error(`Failed to save config: ${error instanceof Error ? error.message : String(error)}`, {
-        cause: error,
+      // The file holds an API key in plain text: keep it readable by the owner only.
+      writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2), {
+        encoding: 'utf-8',
+        mode: 0o600,
       });
+      chmodSync(CONFIG_FILE, 0o600);
+    } catch (error) {
+      throw new Error(
+        `Failed to save config: ${error instanceof Error ? error.message : String(error)}`,
+        {
+          cause: error,
+        },
+      );
     }
   }
 
@@ -74,15 +85,15 @@ export class ConfigManager {
 
     // 2. Config file
     const config = this.loadConfig();
-    if (config && config.apiKey) {
+    if (config && config.provider === provider && config.apiKey) {
       return config.apiKey;
     }
 
     // 3. Environment variables based on provider
     const envKeys: Record<LlmProvider, string[]> = {
-      openai: ["OPENAI_API_KEY"],
-      anthropic: ["ANTHROPIC_API_KEY"],
-      gemini: ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+      openai: ['OPENAI_API_KEY'],
+      anthropic: ['ANTHROPIC_API_KEY'],
+      gemini: ['GEMINI_API_KEY', 'GOOGLE_API_KEY'],
       ollama: [], // Ollama doesn't need API key
     };
 
@@ -119,10 +130,10 @@ export class ConfigManager {
 
     // 4. Defaults
     const defaults: Record<LlmProvider, string> = {
-      openai: "gpt-4o-mini",
-      anthropic: "claude-3-5-sonnet-20241022",
-      gemini: "gemini-1.5-pro",
-      ollama: "deepseek-coder",
+      openai: 'gpt-4o-mini',
+      anthropic: 'claude-sonnet-5-6',
+      gemini: 'gemini-2.5-flash',
+      ollama: 'deepseek-coder',
     };
 
     return defaults[provider];
@@ -150,8 +161,8 @@ export class ConfigManager {
     }
 
     // 4. Defaults for Ollama
-    if (provider === "ollama") {
-      return process.env.OLLAMA_HOST || "http://localhost:11434";
+    if (provider === 'ollama') {
+      return process.env.OLLAMA_HOST || 'http://localhost:11434';
     }
 
     return undefined;
@@ -188,13 +199,16 @@ export class ConfigManager {
   /**
    * Validate that necessary credentials are available
    */
-  static validateConfig(provider: LlmProvider): { valid: boolean; error?: string } {
-    if (provider === "ollama") {
+  static validateConfig(
+    provider: LlmProvider,
+    cliKey?: string,
+  ): { valid: boolean; error?: string } {
+    if (provider === 'ollama') {
       // Ollama doesn't require API key
       return { valid: true };
     }
 
-    const apiKey = this.getApiKey(provider);
+    const apiKey = this.getApiKey(provider, cliKey);
     if (!apiKey) {
       return {
         valid: false,
