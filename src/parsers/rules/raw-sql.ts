@@ -1,6 +1,6 @@
-import { AST_NODE_TYPES } from "@typescript-eslint/types";
-import type { TSESTree } from "@typescript-eslint/typescript-estree";
-import type { AstRule } from "../../types/index.js";
+import { AST_NODE_TYPES } from '@typescript-eslint/types';
+import type { TSESTree } from '@typescript-eslint/typescript-estree';
+import type { AstRule } from '../../types/index.js';
 
 function isDbCall(node: TSESTree.Node): boolean {
   if (
@@ -9,7 +9,7 @@ function isDbCall(node: TSESTree.Node): boolean {
     node.callee.property.type === AST_NODE_TYPES.Identifier
   ) {
     const name = node.callee.property.name;
-    return ["query", "execute", "raw", "rawQuery", "createCommand", "executeQuery"].includes(name);
+    return ['query', 'execute', 'raw', 'rawQuery', 'createCommand', 'executeQuery'].includes(name);
   }
   return false;
 }
@@ -23,9 +23,9 @@ function hasDynamicTemplateArg(node: TSESTree.CallExpression): boolean {
 }
 
 export const rawSqlRule: AstRule = {
-  id: "VS-001",
-  name: "raw-sql",
-  description: "Detects raw SQL queries with dynamic template literals (SQL injection risk)",
+  id: 'VS-001',
+  name: 'raw-sql',
+  description: 'Detects raw SQL queries with dynamic template literals (SQL injection risk)',
   check: (node: TSESTree.Node): boolean => {
     if (!isDbCall(node)) return false;
     const callNode = node as TSESTree.CallExpression;

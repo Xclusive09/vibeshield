@@ -1,9 +1,8 @@
 import { Command } from 'commander';
 import { resolve } from 'node:path';
 import ora from 'ora';
-import { DEFAULT_RULES, loadConfig, saveConfig, getProjectDir, writeStateFile } from '../config.js';
-import { scanDirectory } from '../parsers/ast-parser.js';
-import type { ScanState } from '../types/index.js';
+import { DEFAULT_RULES } from '../config.js';
+import { parseRules, scanStage } from '../pipeline.js';
 
 export const scanCommand = new Command('scan')
   .description('Run static AST analysis to identify candidate vulnerability sites')
@@ -18,31 +17,14 @@ export const scanCommand = new Command('scan')
   )
   .action(async (path: string, opts: { rules?: string; force?: boolean }) => {
     const targetPath = resolve(path);
-    const rules = opts.rules
-      ? opts.rules
-          .split(',')
-          .map((r) => r.trim())
-          .filter(Boolean)
-      : [...DEFAULT_RULES];
-    const config = loadConfig({ targetPath, rules });
-    saveConfig(config);
-
-    const spinner = ora(`Scanning ${targetPath} with ${config.rules.length} rules...`).start();
+    const rules = parseRules(opts.rules);
+    const spinner = ora(`Scanning ${targetPath} with ${rules.length} rules...`).start();
 
     try {
-      const candidates = scanDirectory(targetPath, config.rules);
-
-      const state: ScanState = {
-        projectId: config.projectId,
-        scannedAt: new Date().toISOString(),
-        candidates,
-      };
-
-      const projectDir = getProjectDir(config.targetPath, config.projectId);
-      writeStateFile(projectDir, 'files.json', state);
+      const { config, candidates, fileCount } = scanStage(targetPath, rules);
 
       spinner.succeed(
-        `Scan complete. Found ${candidates.length} candidate site(s) across ${new Set(candidates.map((c) => c.filePath)).size} file(s).`,
+        `Scan complete. Found ${candidates.length} candidate site(s) across ${fileCount} file(s).`,
       );
       spinner.info(`State saved to .vibeshield/data/${config.projectId}/files.json`);
 

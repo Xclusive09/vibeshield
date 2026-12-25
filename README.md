@@ -30,7 +30,16 @@ vibeshield init
 
 Or run it without installing by prefixing each command with `npx @xclusive/vibeshield`, for example `npx @xclusive/vibeshield init`.
 
-Then run the pipeline from your project root. Each stage reads the previous stage's output:
+Then run it from your project root:
+
+```bash
+vibeshield               # scan, review, triage, revalidate and report in one go
+vibeshield run ./backend # same, for a specific directory
+```
+
+Findings are printed in the terminal and written as Markdown, JSON and SARIF. If the local scan finds nothing, no LLM call is made.
+
+Each stage can also be run on its own; every stage reads the previous stage's output:
 
 ```bash
 vibeshield scan          # local AST scan, no LLM calls

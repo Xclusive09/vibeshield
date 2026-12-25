@@ -1,4 +1,4 @@
-import simpleGit, { type SimpleGit } from "simple-git";
+import simpleGit, { type SimpleGit } from 'simple-git';
 
 let git: SimpleGit | null = null;
 
@@ -9,12 +9,15 @@ function getGit(): SimpleGit {
   return git;
 }
 
-export async function getGitAuthorForFile(filePath: string, line: number): Promise<string | undefined> {
+export async function getGitAuthorForFile(
+  filePath: string,
+  line: number,
+): Promise<string | undefined> {
   try {
     const git = getGit();
     const log = await git.log({
       file: filePath,
-      "-L": `${line},${line}`,
+      '-L': `${line},${line}`,
     });
 
     if (log.latest) {
@@ -29,7 +32,7 @@ export async function getGitAuthorForFile(filePath: string, line: number): Promi
 export async function isGitRepo(): Promise<boolean> {
   try {
     const git = getGit();
-    await git.revparse(["--is-inside-work-tree"]);
+    await git.revparse(['--is-inside-work-tree']);
     return true;
   } catch {
     return false;

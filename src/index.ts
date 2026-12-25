@@ -18,15 +18,11 @@ program
     `
 Examples:
   $ vibeshield init                    # Configure your API key and provider
-  $ vibeshield scan                    # Scan current directory with all rules
-  $ vibeshield scan ./backend          # Scan specific directory
-  $ vibeshield process                 # Investigate candidates with AI
-  $ vibeshield triage                  # Classify findings by severity
-  $ vibeshield revalidate              # Audit findings to reduce false positives
-  $ vibeshield report                  # Generate all report formats
-  $ vibeshield report -f markdown      # Generate only Markdown report
+  $ vibeshield                         # Run the whole pipeline on the current directory
+  $ vibeshield run ./backend           # Run the whole pipeline on a specific directory
+  $ vibeshield run -f sarif            # Only write the SARIF report
 
-Pipeline:
+Pipeline stages (run does all five; each can also be run on its own):
   scan → process → triage → revalidate → report
 
 Configuration:
@@ -34,10 +30,7 @@ Configuration:
   Configuration is stored in: ~/.config/vibeshield/config.json
 
 Supported Providers:
-  - openai      (gpt-4o-mini, gpt-4o, gpt-4-turbo)
-  - anthropic   (claude-3-sonnet, claude-3-opus, claude-3-haiku)
-  - gemini      (gemini-1.5-pro, gemini-2.0-flash)
-  - ollama      (local LLM, requires Ollama running on http://localhost:11434)
+  openai, anthropic, gemini, ollama (local, defaults to http://localhost:11434)
 
 Environment Variables:
   OPENAI_API_KEY              OpenAI API key
@@ -55,7 +48,9 @@ import { triageCommand } from './commands/triage.js';
 import { revalidateCommand } from './commands/revalidate.js';
 import { reportCommand } from './commands/report.js';
 import { initCommand } from './commands/init.js';
+import { runCommand } from './commands/run.js';
 
+program.addCommand(runCommand, { isDefault: true });
 program.addCommand(initCommand);
 program.addCommand(scanCommand);
 program.addCommand(processCommand);
