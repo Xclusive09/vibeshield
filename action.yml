@@ -30,6 +30,9 @@ inputs:
   version:
     description: Version of @xclusive/vibeshield to run.
     default: latest
+  deps:
+    description: Also run the dependency check (vibeshield deps), using the same fail-on and diff settings.
+    default: 'false'
   upload-sarif:
     description: Upload the SARIF report to GitHub code scanning (needs the security-events write permission).
     default: 'true'
@@ -61,6 +64,7 @@ runs:
         VS_MODEL: ${{ inputs.model }}
         VS_BASE_URL: ${{ inputs.base-url }}
         VS_VERSION: ${{ inputs.version }}
+        VS_DEPS: ${{ inputs.deps }}
       run: |
         out="$RUNNER_TEMP/vibeshield"
         mkdir -p "$out"
@@ -82,6 +86,19 @@ runs:
         code=0
         npx --yes "@xclusive/vibeshield@$VS_VERSION" "${args[@]}" || code=$?
 
+        if [ "$VS_DEPS" = "true" ]; then
+          deps_args=(deps "$VS_PATH" --provider "$VS_PROVIDER" --format all --output "$out/deps-report")
+          [ -n "$VS_FAIL_ON" ] && deps_args+=(--fail-on "$VS_FAIL_ON")
+          [ -n "$VS_DIFF" ] && deps_args+=(--diff "$VS_DIFF")
+          [ -n "$VS_MODEL" ] && deps_args+=(--model "$VS_MODEL")
+          [ -n "$VS_BASE_URL" ] && deps_args+=(--base-url "$VS_BASE_URL")
+          deps_code=0
+          npx --yes "@xclusive/vibeshield@$VS_VERSION" "${deps_args[@]}" || deps_code=$?
+          [ -f "$out/deps-report.md" ] && cat "$out/deps-report.md" >> "$GITHUB_STEP_SUMMARY"
+          # Report the more serious of the two results.
+          [ "$deps_code" -gt "$code" ] && code=$deps_code
+        fi
+
         echo "sarif-file=$out/report.sarif.json" >> "$GITHUB_OUTPUT"
         echo "exit-code=$code" >> "$GITHUB_OUTPUT"
         [ -f "$out/report.md" ] && cat "$out/report.md" >> "$GITHUB_STEP_SUMMARY"
@@ -93,6 +110,12 @@ runs:
       with:
         sarif_file: ${{ steps.scan.outputs.sarif-file }}
         category: vibeshield
+
+    - if: ${{ inputs.upload-sarif == 'true' && inputs.deps == 'true' && hashFiles(format('{0}/vibeshield/deps-report.sarif.json', runner.temp)) != '' }}
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ runner.temp }}/vibeshield/deps-report.sarif.json
+        category: vibeshield-deps
 
     - shell: bash
       env:

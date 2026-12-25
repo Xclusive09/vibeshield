@@ -25,6 +25,8 @@ Examples:
   $ vibeshield run --fail-on P1        # Exit 2 on new P0/P1 findings (for CI)
   $ vibeshield run --diff main         # Only scan files changed since main
   $ vibeshield baseline                # Accept current findings as known
+  $ vibeshield deps                    # Check dependencies for known-bad and suspicious packages
+  $ vibeshield deps --diff main        # Also review packages changed since main
 
 Pipeline stages (run does all five; each can also be run on its own):
   scan → process → triage → revalidate → report
@@ -54,6 +56,7 @@ import { reportCommand } from './commands/report.js';
 import { initCommand } from './commands/init.js';
 import { runCommand } from './commands/run.js';
 import { baselineCommand } from './commands/baseline.js';
+import { depsCommand } from './commands/deps.js';
 
 program.addCommand(runCommand, { isDefault: true });
 program.addCommand(initCommand);
@@ -63,5 +66,6 @@ program.addCommand(triageCommand);
 program.addCommand(revalidateCommand);
 program.addCommand(reportCommand);
 program.addCommand(baselineCommand);
+program.addCommand(depsCommand);
 
 program.parse();
