@@ -2,7 +2,7 @@ import { Command } from 'commander';
 import { resolve } from 'node:path';
 import ora from 'ora';
 import { reportStage } from '../pipeline.js';
-import { fail } from './shared.js';
+import { enforceFailOn, fail } from './shared.js';
 
 export { generateMarkdown, generateSarif } from '../report-formats.js';
 
@@ -14,7 +14,11 @@ export const reportCommand = new Command('report')
     '-o, --output <path>',
     'Output file path (default: .vibeshield/data/<project-id>/report.*)',
   )
-  .action(async (path: string, opts: { format: string; output?: string }) => {
+  .option(
+    '--fail-on <severity>',
+    'Exit 2 if new findings at or above this severity exist (P0, P1, P2, LOW)',
+  )
+  .action(async (path: string, opts: { format: string; output?: string; failOn?: string }) => {
     try {
       const result = reportStage(resolve(path), opts);
       const spinner = ora('Generating reports...').start();
@@ -27,6 +31,7 @@ export const reportCommand = new Command('report')
       spinner.succeed(
         `Reports generated. ${result.confirmed} confirmed vulnerability/vulnerabilities.`,
       );
+      enforceFailOn(result.report, opts.failOn);
     } catch (error) {
       fail('Report failed', error);
     }

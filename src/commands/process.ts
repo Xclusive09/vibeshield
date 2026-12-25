@@ -27,7 +27,7 @@ export const processCommand = new Command('process')
 
     try {
       const concurrency = resolveConcurrency(flags.concurrency);
-      const ai = createGateway({ ...toLlmOptions(flags), concurrency });
+      const ai = createGateway({ ...toLlmOptions(flags), concurrency }, targetPath);
 
       const spinner = ora(
         `Processing ${scanState.candidates.length} candidates with ${ai.getProviderInfo()}...`,

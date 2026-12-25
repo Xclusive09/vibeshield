@@ -3,6 +3,9 @@ import { createOpenAI } from '@ai-sdk/openai';
 import { createAnthropic } from '@ai-sdk/anthropic';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { z } from 'zod';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { ConfigManager, type LlmProvider } from './config-manager.js';
 import type { AiInvestigateResult, TriageResult, RevalidateResult } from '../types/index.js';
 
@@ -71,11 +74,10 @@ Surrounding Context:
 Return JSON matching this schema exactly.`;
 
 function fillPrompt(template: string, vars: Record<string, string>): string {
-  let result = template;
-  for (const [key, value] of Object.entries(vars)) {
-    result = result.replaceAll(`{{${key}}}`, value);
-  }
-  return result;
+  // One pass, so a placeholder that appears inside scanned code is never expanded.
+  return template.replace(/\{\{(\w+)\}\}/g, (whole, key: string) =>
+    Object.prototype.hasOwnProperty.call(vars, key) ? vars[key] : whole,
+  );
 }
 
 export interface AiGatewayOptions {
@@ -85,7 +87,22 @@ export interface AiGatewayOptions {
   triageModel?: string;
   baseUrl?: string;
   concurrency?: number;
+  /** Directory for the verdict cache. Without it, nothing is cached. */
+  cacheDir?: string;
+  /** Ignore cached verdicts (they are still refreshed). */
+  noCache?: boolean;
 }
+
+export interface LlmUsage {
+  /** Requests actually sent to the provider. */
+  calls: number;
+  /** Answers served from the verdict cache instead. */
+  cacheHits: number;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+const CACHE_FILE = 'verdicts.json';
 
 export class AiGateway {
   private provider: LlmProvider;
@@ -94,8 +111,15 @@ export class AiGateway {
   private triageModel: string;
   private baseUrl?: string;
   private concurrency: number;
+  private cacheDir?: string;
+  private noCache: boolean;
+  private cache?: Record<string, unknown>;
+  readonly usage: LlmUsage = { calls: 0, cacheHits: 0, inputTokens: 0, outputTokens: 0 };
 
   constructor(options?: AiGatewayOptions) {
+    this.cacheDir = options?.cacheDir;
+    this.noCache = options?.noCache ?? false;
+
     // Get provider from options, config, or default
     this.provider = options?.provider || ConfigManager.loadConfig()?.provider || 'gemini';
 
@@ -154,6 +178,60 @@ export class AiGateway {
     }
   }
 
+  private loadCache(): Record<string, unknown> {
+    if (!this.cache) {
+      this.cache = {};
+      if (this.cacheDir) {
+        try {
+          this.cache = JSON.parse(readFileSync(join(this.cacheDir, CACHE_FILE), 'utf-8'));
+        } catch {
+          // Missing or unreadable cache: start empty.
+        }
+      }
+    }
+    return this.cache!;
+  }
+
+  /**
+   * One structured LLM call. Answers are cached by provider, model and the exact prompt, so an
+   * unchanged site is never paid for twice and an interrupted run resumes where it stopped.
+   * Failures are never cached.
+   */
+  private async call<T>(
+    kind: string,
+    modelId: string,
+    prompt: string,
+    schema: z.ZodType<T>,
+  ): Promise<T> {
+    const key = createHash('sha256')
+      .update([kind, this.provider, modelId, prompt].join('\0'))
+      .digest('hex');
+
+    if (this.cacheDir && !this.noCache) {
+      const hit = schema.safeParse(this.loadCache()[key]);
+      if (hit.success) {
+        this.usage.cacheHits++;
+        return hit.data;
+      }
+    }
+
+    this.usage.calls++;
+    const { object, usage } = await generateObject({
+      model: this.getLanguageModel(modelId),
+      prompt,
+      schema,
+    });
+    this.usage.inputTokens += usage?.inputTokens ?? 0;
+    this.usage.outputTokens += usage?.outputTokens ?? 0;
+
+    if (this.cacheDir) {
+      this.loadCache()[key] = object;
+      mkdirSync(this.cacheDir, { recursive: true });
+      writeFileSync(join(this.cacheDir, CACHE_FILE), JSON.stringify(this.cache));
+    }
+    return object as T;
+  }
+
   async investigate(
     filePath: string,
     ruleId: string,
@@ -168,13 +246,7 @@ export class AiGateway {
       remediation: z.string(),
     });
 
-    const { object } = await generateObject({
-      model: this.getLanguageModel(),
-      prompt,
-      schema,
-    });
-
-    return object;
+    return this.call('investigate', this.model, prompt, schema);
   }
 
   async triage(
@@ -195,13 +267,7 @@ export class AiGateway {
       reasoning: z.string(),
     });
 
-    const { object } = await generateObject({
-      model: this.getLanguageModel(this.triageModel),
-      prompt,
-      schema,
-    });
-
-    return object;
+    return this.call('triage', this.triageModel, prompt, schema);
   }
 
   async revalidate(
@@ -226,13 +292,7 @@ export class AiGateway {
       reasoning: z.string(),
     });
 
-    const { object } = await generateObject({
-      model: this.getLanguageModel(),
-      prompt,
-      schema,
-    });
-
-    return object;
+    return this.call('revalidate', this.model, prompt, schema);
   }
 
   /**

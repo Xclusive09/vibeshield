@@ -2,7 +2,7 @@ import { Command } from 'commander';
 import { resolve } from 'node:path';
 import ora from 'ora';
 import { getProjectDir, loadConfig, readStateFile } from '../config.js';
-import { createGateway, revalidateStage } from '../pipeline.js';
+import { createGateway, resolveConcurrency, revalidateStage } from '../pipeline.js';
 import type { Finding } from '../types/index.js';
 import { fail, llmFlags, spinnerHooks, toLlmOptions } from './shared.js';
 
@@ -12,8 +12,10 @@ export const revalidateCommand = new Command('revalidate')
   .option('--provider <provider>', 'LLM provider (openai, anthropic, gemini, ollama)')
   .option('--api-key <key>', 'API key for the LLM provider')
   .option('--model <model>', 'LLM model to use for investigation')
+  .option('-c, --concurrency <n>', 'Max concurrent AI requests')
+  .option('--baseline <file>', 'Baseline file (default: .vibeshield-baseline.json)')
   .action(async (path: string, _localOpts: unknown, command: Command) => {
-    const flags = llmFlags(command);
+    const flags = llmFlags(command) as ReturnType<typeof llmFlags> & { baseline?: string };
     const targetPath = resolve(path);
     const config = loadConfig({ targetPath });
     const projectDir = getProjectDir(config.targetPath, config.projectId);
@@ -27,18 +29,21 @@ export const revalidateCommand = new Command('revalidate')
     const suspects = findings.filter((f) => f.status === 'SUSPECT').length;
     if (suspects === 0) {
       // Still writes report.json, so 'report' reflects this run instead of a stale one.
-      await revalidateStage(targetPath, undefined);
+      await revalidateStage(targetPath, undefined, {}, { baseline: flags.baseline });
       console.info('No suspect findings to revalidate.');
       return;
     }
 
     try {
-      const ai = createGateway(toLlmOptions(flags));
+      const ai = createGateway(toLlmOptions(flags), targetPath);
       const spinner = ora(
         `Revalidating ${suspects} finding(s) with independent audit using ${ai.getProviderInfo()}...`,
       ).start();
 
-      const result = await revalidateStage(targetPath, ai, spinnerHooks(spinner));
+      const result = await revalidateStage(targetPath, ai, spinnerHooks(spinner), {
+        concurrency: resolveConcurrency(flags.concurrency),
+        baseline: flags.baseline,
+      });
 
       spinner.succeed(
         `Revalidation complete. ${result.confirmed} confirmed, ${result.falsePositives} filtered as false positive(s).`,

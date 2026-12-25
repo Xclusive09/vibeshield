@@ -1,8 +1,10 @@
 import { dirname, join, resolve } from 'node:path';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import {
   DEFAULT_RULES,
   getProjectDir,
+  getVibeshieldDir,
   loadConfig,
   readStateFile,
   saveConfig,
@@ -12,8 +14,14 @@ import { scanDirectory } from './parsers/ast-parser.js';
 import { generateMarkdown, generateSarif } from './report-formats.js';
 import { AiGateway, type AiGatewayOptions } from './services/ai-gateway-v2.js';
 import { ConfigManager } from './services/config-manager.js';
-import { getGitAuthorForFile, isGitRepo } from './services/git-context.js';
-import type { CandidateSite, Finding, ScanState, VibeshieldConfig } from './types/index.js';
+import { changedFilesSince, getGitAuthorForFile, isGitRepo } from './services/git-context.js';
+import type {
+  CandidateSite,
+  Finding,
+  ScanState,
+  Severity,
+  VibeshieldConfig,
+} from './types/index.js';
 
 /**
  * The pipeline stages as plain functions. They never print and never exit the process, so the
@@ -37,8 +45,22 @@ function projectDirFor(targetPath: string): { config: VibeshieldConfig; projectD
   return { config, projectDir: getProjectDir(config.targetPath, config.projectId) };
 }
 
-function findingId(candidate: CandidateSite): string {
-  return `${candidate.ruleId}-${candidate.filePath}:${candidate.lineStart}`;
+/** Run `task` over `items`, at most `limit` at a time, keeping the input order. */
+export async function mapLimit<T, R>(
+  items: T[],
+  limit: number,
+  task: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await task(items[index], index);
+    }
+  });
+  await Promise.all(workers);
+  return results;
 }
 
 export function parseRules(rules?: string): string[] {
@@ -49,9 +71,13 @@ export function parseRules(rules?: string): string[] {
     .filter(Boolean);
 }
 
-export function createGateway(options: LlmOptions): AiGateway {
+/** Build the LLM gateway. With a target path, verdicts are cached under `.vibeshield/cache`. */
+export function createGateway(options: LlmOptions, targetPath?: string): AiGateway {
   try {
-    return new AiGateway(options);
+    return new AiGateway({
+      ...options,
+      cacheDir: targetPath ? join(getVibeshieldDir(targetPath), 'cache') : options.cacheDir,
+    });
   } catch (err) {
     throw new StageError((err as Error).message);
   }
@@ -64,22 +90,54 @@ export function createGateway(options: LlmOptions): AiGateway {
 export interface ScanResult {
   config: VibeshieldConfig;
   candidates: CandidateSite[];
+  suppressed: CandidateSite[];
   fileCount: number;
+  filesScanned: number;
 }
 
-export function scanStage(targetPath: string, rules: string[]): ScanResult {
+export interface ScanStageOptions {
+  /** Only scan files that differ from this git ref. */
+  diff?: string;
+}
+
+export async function scanStage(
+  targetPath: string,
+  rules: string[],
+  options: ScanStageOptions = {},
+): Promise<ScanResult> {
   const config = loadConfig({ targetPath, rules });
   saveConfig(config);
 
-  const candidates = scanDirectory(targetPath, config.rules);
+  let only: Set<string> | undefined;
+  if (options.diff) {
+    try {
+      only = await changedFilesSince(targetPath, options.diff);
+    } catch (err) {
+      throw new StageError(
+        `Could not list files changed since '${options.diff}': ${(err as Error).message.trim()}`,
+      );
+    }
+  }
+
+  const { candidates, suppressed, filesScanned } = scanDirectory(targetPath, config.rules, {
+    only,
+  });
   const state: ScanState = {
     projectId: config.projectId,
     scannedAt: new Date().toISOString(),
     candidates,
+    suppressed,
+    diffBase: options.diff,
   };
   writeStateFile(getProjectDir(config.targetPath, config.projectId), 'files.json', state);
 
-  return { config, candidates, fileCount: new Set(candidates.map((c) => c.filePath)).size };
+  return {
+    config,
+    candidates,
+    suppressed,
+    fileCount: new Set(candidates.map((c) => c.filePath)).size,
+    filesScanned,
+  };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -96,65 +154,77 @@ export interface ProcessResult {
   projectId: string;
 }
 
+function baseFinding(candidate: CandidateSite) {
+  return {
+    id: candidate.id,
+    ruleId: candidate.ruleId,
+    filePath: candidate.filePath,
+    lineStart: candidate.lineStart,
+    lineEnd: candidate.lineEnd,
+    snippet: candidate.snippet,
+  };
+}
+
+/** `ai` may be omitted when the scan produced no candidates: nothing needs a review then. */
 export async function processStage(
   targetPath: string,
-  ai: AiGateway,
+  ai: AiGateway | undefined,
   concurrency: number,
   hooks: StageHooks = {},
 ): Promise<ProcessResult> {
   const { config, projectDir } = projectDirFor(targetPath);
-  const candidates = readStateFile<ScanState>(projectDir, 'files.json')?.candidates || [];
+  const scanState = readStateFile<ScanState>(projectDir, 'files.json');
+  const candidates = scanState?.candidates || [];
+  if (candidates.length > 0 && !ai) {
+    throw new StageError('An LLM provider is required to review candidates.');
+  }
   const useGit = candidates.length > 0 && (await isGitRepo());
 
-  const findings: Finding[] = [];
   const failures: string[] = [];
+  let done = 0;
 
-  for (let i = 0; i < candidates.length; i += concurrency) {
-    const batch = candidates.slice(i, i + concurrency);
-    const results = await Promise.all(
-      batch.map(async (candidate): Promise<Finding> => {
-        const base = {
-          id: findingId(candidate),
-          ruleId: candidate.ruleId,
-          filePath: candidate.filePath,
-          lineStart: candidate.lineStart,
-          lineEnd: candidate.lineEnd,
-          snippet: candidate.snippet,
-        };
-        try {
-          const result = await ai.investigate(
-            candidate.filePath,
-            candidate.ruleId,
-            candidate.snippet,
-            candidate.context,
-          );
-          const finding: Finding = {
-            ...base,
-            vulnerabilityDescription: result.explanation,
-            recommendedFix: result.remediation,
-            status: result.isVulnerable ? 'SUSPECT' : 'FALSE_POSITIVE',
-          };
-          if (useGit) {
-            finding.gitAuthor = await getGitAuthorForFile(candidate.filePath, candidate.lineStart);
-          }
-          return finding;
-        } catch (err) {
-          // Never drop a candidate on an API error: a silent drop would read as "clean".
-          const message = (err as Error).message;
-          failures.push(message);
-          return {
-            ...base,
-            vulnerabilityDescription: `Not reviewed: the LLM call failed (${message})`,
-            recommendedFix: '',
-            status: 'UNREVIEWED',
-          };
-        }
-      }),
-    );
-    findings.push(...results);
-    hooks.progress?.(
-      `Processing candidates... ${Math.min(i + concurrency, candidates.length)}/${candidates.length}`,
-    );
+  const findings = await mapLimit(candidates, concurrency, async (candidate): Promise<Finding> => {
+    let finding: Finding;
+    try {
+      const result = await ai!.investigate(
+        candidate.filePath,
+        candidate.ruleId,
+        candidate.snippet,
+        candidate.context,
+      );
+      finding = {
+        ...baseFinding(candidate),
+        vulnerabilityDescription: result.explanation,
+        recommendedFix: result.remediation,
+        status: result.isVulnerable ? 'SUSPECT' : 'FALSE_POSITIVE',
+      };
+      if (useGit) {
+        finding.gitAuthor = await getGitAuthorForFile(candidate.filePath, candidate.lineStart);
+      }
+    } catch (err) {
+      // Never drop a candidate on an API error: a silent drop would read as "clean".
+      const message = (err as Error).message;
+      failures.push(message);
+      finding = {
+        ...baseFinding(candidate),
+        vulnerabilityDescription: `Not reviewed: the LLM call failed (${message})`,
+        recommendedFix: '',
+        status: 'UNREVIEWED',
+      };
+    }
+    hooks.progress?.(`Processing candidates... ${++done}/${candidates.length}`);
+    return finding;
+  });
+
+  // Suppressed sites are never sent to the LLM, but they stay visible in every report.
+  for (const site of scanState?.suppressed || []) {
+    findings.push({
+      ...baseFinding(site),
+      vulnerabilityDescription: `Suppressed by a vibeshield-ignore comment: ${site.suppression?.reason || 'no reason given'}`,
+      recommendedFix: '',
+      status: 'SUPPRESSED',
+      suppressionReason: site.suppression?.reason,
+    });
   }
 
   writeStateFile(projectDir, 'findings.json', findings);
@@ -184,13 +254,15 @@ export interface TriageResult {
 export async function triageStage(
   targetPath: string,
   ai: AiGateway,
+  concurrency: number,
   hooks: StageHooks = {},
 ): Promise<TriageResult> {
   const { projectDir } = projectDirFor(targetPath);
   const findings = readStateFile<Finding[]>(projectDir, 'findings.json') || [];
   const suspects = findings.filter((f) => f.status === 'SUSPECT');
+  let done = 0;
 
-  for (const [index, finding] of suspects.entries()) {
+  await mapLimit(suspects, concurrency, async (finding) => {
     try {
       const result = await ai.triage(
         finding.ruleId,
@@ -203,8 +275,8 @@ export async function triageStage(
       hooks.warn?.(`Failed to triage ${finding.filePath}: ${(err as Error).message}`);
       finding.severity = 'P2';
     }
-    hooks.progress?.(`Triaged ${index + 1}/${suspects.length} - ${finding.filePath}`);
-  }
+    hooks.progress?.(`Triaged ${++done}/${suspects.length} - ${finding.filePath}`);
+  });
 
   if (suspects.length > 0) writeStateFile(projectDir, 'findings.json', findings);
 
@@ -225,7 +297,15 @@ export interface RevalidateResult {
   revalidated: number;
   confirmed: number;
   falsePositives: number;
+  /** Confirmed findings that are already in the baseline. */
+  baselined: number;
   projectId: string;
+}
+
+export interface RevalidateOptions {
+  concurrency?: number;
+  /** Baseline file; defaults to `.vibeshield-baseline.json` in the target directory. */
+  baseline?: string;
 }
 
 /** `ai` may be omitted when the caller already knows there is nothing to revalidate. */
@@ -233,18 +313,20 @@ export async function revalidateStage(
   targetPath: string,
   ai: AiGateway | undefined,
   hooks: StageHooks = {},
+  options: RevalidateOptions = {},
 ): Promise<RevalidateResult> {
   const { config, projectDir } = projectDirFor(targetPath);
   const findings = readStateFile<Finding[]>(projectDir, 'findings.json') || [];
   const candidates = readStateFile<ScanState>(projectDir, 'files.json')?.candidates || [];
-  const contextBySite = new Map(candidates.map((c) => [`${c.filePath}:${c.lineStart}`, c.context]));
+  const contextById = new Map(candidates.map((c) => [c.id, c.context]));
 
   const suspects = findings.filter((f) => f.status === 'SUSPECT');
   if (suspects.length > 0 && !ai) {
     throw new StageError('An LLM provider is required to revalidate suspect findings.');
   }
+  let done = 0;
 
-  for (const [index, finding] of suspects.entries()) {
+  await mapLimit(suspects, options.concurrency || 1, async (finding) => {
     try {
       const result = await ai!.revalidate(
         finding.ruleId,
@@ -252,7 +334,7 @@ export async function revalidateStage(
         finding.vulnerabilityDescription,
         finding.recommendedFix,
         finding.snippet,
-        contextBySite.get(`${finding.filePath}:${finding.lineStart}`) || '',
+        contextById.get(finding.id) || '',
       );
       if (result.agreeWithFinding) {
         finding.status = 'CONFIRMED';
@@ -265,11 +347,17 @@ export async function revalidateStage(
       hooks.warn?.(`Failed to revalidate ${finding.filePath}: ${(err as Error).message}`);
       finding.status = 'CONFIRMED';
     }
-    hooks.progress?.(`Revalidated ${index + 1}/${suspects.length} - ${finding.filePath}`);
-  }
+    hooks.progress?.(`Revalidated ${++done}/${suspects.length} - ${finding.filePath}`);
+  });
+
+  const known = readBaseline(baselinePath(targetPath, options.baseline));
 
   // Always written, so 'report' reflects this run instead of a stale one.
-  const report = findings.map((f) => ({ ...f, severity: f.severity || ('P2' as const) }));
+  const report = findings.map((f): Finding => {
+    const entry: Finding = { ...f, severity: f.severity || 'P2' };
+    if (entry.status === 'CONFIRMED' && known.has(entry.id)) entry.baselined = true;
+    return entry;
+  });
   writeStateFile(projectDir, 'report.json', report);
 
   return {
@@ -277,9 +365,96 @@ export async function revalidateStage(
     revalidated: suspects.length,
     confirmed: report.filter((f) => f.status === 'CONFIRMED').length,
     falsePositives: report.filter((f) => f.status === 'FALSE_POSITIVE').length,
+    baselined: report.filter((f) => f.baselined).length,
     projectId: config.projectId,
   };
 }
+
+// ---------------------------------------------------------------------------------------------
+// baseline
+// ---------------------------------------------------------------------------------------------
+
+export const DEFAULT_BASELINE_FILE = '.vibeshield-baseline.json';
+
+interface BaselineFile {
+  version: 1;
+  generatedAt: string;
+  findings: { id: string; ruleId: string; filePath: string; severity: Severity }[];
+}
+
+export function baselinePath(targetPath: string, file?: string): string {
+  return file ? resolve(file) : join(targetPath, DEFAULT_BASELINE_FILE);
+}
+
+function readBaseline(path: string): Set<string> {
+  if (!existsSync(path)) return new Set();
+  try {
+    const data = JSON.parse(readFileSync(path, 'utf-8')) as BaselineFile;
+    return new Set(data.findings.map((f) => f.id));
+  } catch (err) {
+    // A baseline that cannot be read must not silently hide or reveal findings.
+    throw new StageError(`Could not read the baseline file ${path}: ${(err as Error).message}`);
+  }
+}
+
+/** Record the confirmed findings of the last run as known. */
+export function baselineStage(targetPath: string, file?: string): { path: string; count: number } {
+  const { projectDir } = projectDirFor(targetPath);
+  const report = readStateFile<Finding[]>(projectDir, 'report.json');
+  if (!report) {
+    throw new StageError("No report found. Run 'vibeshield run' first.");
+  }
+  const data: BaselineFile = {
+    version: 1,
+    generatedAt: new Date().toISOString(),
+    findings: report
+      .filter((f) => f.status === 'CONFIRMED')
+      .map((f) => ({
+        id: f.id,
+        ruleId: f.ruleId,
+        filePath: f.filePath,
+        severity: f.severity || 'P2',
+      })),
+  };
+  const path = baselinePath(targetPath, file);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, `${JSON.stringify(data, null, 2)}\n`);
+  return { path, count: data.findings.length };
+}
+
+// ---------------------------------------------------------------------------------------------
+// policy
+// ---------------------------------------------------------------------------------------------
+
+export function parseSeverity(value: string): Severity {
+  const upper = value.toUpperCase();
+  if ((SEVERITY_ORDER as readonly string[]).includes(upper)) return upper as Severity;
+  throw new StageError(`Unknown severity '${value}'. Use one of: ${SEVERITY_ORDER.join(', ')}.`);
+}
+
+export interface PolicyResult {
+  failed: boolean;
+  /** New confirmed findings at or above the threshold. */
+  blocking: Finding[];
+  /** Candidates nobody reviewed. They fail the run too: an unreviewed site is not a clean one. */
+  unreviewed: Finding[];
+}
+
+/** Decide whether a report breaks a `--fail-on` threshold. Baselined findings never count. */
+export function evaluatePolicy(report: Finding[], failOn: Severity): PolicyResult {
+  const limit = SEVERITY_ORDER.indexOf(failOn);
+  const blocking = report.filter(
+    (f) =>
+      f.status === 'CONFIRMED' &&
+      !f.baselined &&
+      SEVERITY_ORDER.indexOf(f.severity || 'P2') <= limit,
+  );
+  const unreviewed = report.filter((f) => f.status === 'UNREVIEWED');
+  return { failed: blocking.length > 0 || unreviewed.length > 0, blocking, unreviewed };
+}
+
+/** Exit code for a run that completed but broke the `--fail-on` threshold. */
+export const POLICY_EXIT_CODE = 2;
 
 // ---------------------------------------------------------------------------------------------
 // report

@@ -2,7 +2,7 @@ import { Command } from 'commander';
 import { resolve } from 'node:path';
 import ora from 'ora';
 import { getProjectDir, loadConfig, readStateFile } from '../config.js';
-import { createGateway, triageStage } from '../pipeline.js';
+import { createGateway, resolveConcurrency, triageStage } from '../pipeline.js';
 import type { Finding } from '../types/index.js';
 import { fail, llmFlags, spinnerHooks, toLlmOptions } from './shared.js';
 
@@ -12,6 +12,7 @@ export const triageCommand = new Command('triage')
   .option('--provider <provider>', 'LLM provider (openai, anthropic, gemini, ollama)')
   .option('--api-key <key>', 'API key for the LLM provider')
   .option('--triage-model <model>', 'LLM model to use for triage')
+  .option('-c, --concurrency <n>', 'Max concurrent AI requests')
   .action(async (path: string, _localOpts: unknown, command: Command) => {
     const flags = llmFlags(command);
     const targetPath = resolve(path);
@@ -31,12 +32,17 @@ export const triageCommand = new Command('triage')
     }
 
     try {
-      const ai = createGateway(toLlmOptions(flags));
+      const ai = createGateway(toLlmOptions(flags), targetPath);
       const spinner = ora(
         `Triaging ${suspects} suspect(s) with ${ai.getProviderInfo()}...`,
       ).start();
 
-      const result = await triageStage(targetPath, ai, spinnerHooks(spinner));
+      const result = await triageStage(
+        targetPath,
+        ai,
+        resolveConcurrency(flags.concurrency),
+        spinnerHooks(spinner),
+      );
 
       spinner.succeed('Triage complete. Severity breakdown:');
       for (const [severity, count] of result.counts) {
