@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { makeProject, removeDir, startStubLlm, type StubLlm } from './helpers/fixtures.js';
@@ -18,21 +18,31 @@ let home: string;
 let project: string;
 let stub: StubLlm | undefined;
 
-function run(args: string[]) {
-  // A private HOME keeps the developer's real ~/.config/vibeshield out of the tests.
-  const result = spawnSync(process.execPath, [CLI, ...args], {
-    cwd: project,
-    encoding: 'utf-8',
-    env: {
-      ...process.env,
-      HOME: home,
-      USERPROFILE: home,
-      NO_COLOR: '1',
-      VIBESHIELD_BASE_URL: '',
-      VIBESHIELD_MODEL: '',
-    },
+// Must be async: the stub LLM server lives in this process, so a blocking spawn would deadlock it.
+function run(
+  args: string[],
+  extraEnv: Record<string, string> = {},
+): Promise<{ code: number | null; out: string }> {
+  return new Promise((resolvePromise, reject) => {
+    // A private HOME keeps the developer's real ~/.config/vibeshield out of the tests.
+    const child = spawn(process.execPath, [CLI, ...args], {
+      cwd: project,
+      env: {
+        ...process.env,
+        HOME: home,
+        USERPROFILE: home,
+        NO_COLOR: '1',
+        VIBESHIELD_BASE_URL: '',
+        VIBESHIELD_MODEL: '',
+        ...extraEnv,
+      },
+    });
+    let out = '';
+    child.stdout.on('data', (chunk) => (out += chunk));
+    child.stderr.on('data', (chunk) => (out += chunk));
+    child.on('error', reject);
+    child.on('close', (code) => resolvePromise({ code, out }));
   });
-  return { code: result.status, out: `${result.stdout}${result.stderr}` };
 }
 
 function state<T>(file: string): T {
@@ -52,22 +62,22 @@ afterEach(async () => {
 });
 
 describe('scan', () => {
-  it('runs all six rules by default and re-scans every time', () => {
+  it('runs all six rules by default and re-scans every time', async () => {
     project = makeProject({ 'app.ts': SOURCE });
-    const first = run(['scan', '.']);
+    const first = await run(['scan', '.']);
     expect(first.code).toBe(0);
     expect(first.out).toContain('with 6 rules');
     expect(first.out).toContain('Found 3 candidate site(s)');
 
-    const second = run(['scan', '.', '--force']);
+    const second = await run(['scan', '.', '--force']);
     expect(second.code).toBe(0);
     expect(second.out).toContain('Found 3 candidate site(s)');
     expect(second.out).not.toContain('Skipping');
   });
 
-  it('honours --rules and warns about unknown names', () => {
+  it('honours --rules and warns about unknown names', async () => {
     project = makeProject({ 'app.ts': SOURCE });
-    const result = run(['scan', '.', '--rules', 'unsafe-eval,bogus']);
+    const result = await run(['scan', '.', '--rules', 'unsafe-eval,bogus']);
     expect(result.out).toContain('unknown rule(s) ignored: bogus');
     expect(result.out).toContain('Found 1 candidate site(s)');
   });
@@ -79,11 +89,11 @@ describe('pipeline', () => {
     stub = await startStubLlm();
     const llm = ['--provider', 'ollama', '--model', 'stub', '--base-url', stub.url];
 
-    expect(run(['scan', '.']).code).toBe(0);
-    expect(run(['process', '.', ...llm]).out).toContain('3 suspect(s)');
-    expect(run(['triage', '.', ...llm]).out).toContain('P1: 3');
-    expect(run(['revalidate', '.', ...llm]).out).toContain('3 confirmed');
-    expect(run(['report', '.']).code).toBe(0);
+    expect((await run(['scan', '.'])).code).toBe(0);
+    expect((await run(['process', '.', ...llm])).out).toContain('3 suspect(s)');
+    expect((await run(['triage', '.', ...llm])).out).toContain('P1: 3');
+    expect((await run(['revalidate', '.', ...llm])).out).toContain('3 confirmed');
+    expect((await run(['report', '.'])).code).toBe(0);
 
     // Ollama must be reached on the chat-completions route, with /v1 added to the base URL.
     expect(new Set(stub.paths)).toEqual(new Set(['/v1/chat/completions']));
@@ -98,9 +108,9 @@ describe('pipeline', () => {
   it('fails loudly and keeps candidates when every LLM call fails', async () => {
     project = makeProject({ 'app.ts': SOURCE });
     stub = await startStubLlm({ fail: true });
-    run(['scan', '.']);
+    await run(['scan', '.']);
 
-    const result = run([
+    const result = await run([
       'process',
       '.',
       '--provider',
@@ -118,22 +128,19 @@ describe('pipeline', () => {
     expect(findings.every((f) => f.status === 'UNREVIEWED')).toBe(true);
   }, 30_000);
 
-  it('refuses to run a cloud provider without an API key', () => {
+  it('refuses to run a cloud provider without an API key', async () => {
     project = makeProject({ 'app.ts': SOURCE });
-    run(['scan', '.']);
-    const env = { OPENAI_API_KEY: process.env.OPENAI_API_KEY };
-    delete process.env.OPENAI_API_KEY;
-    const result = run(['process', '.', '--provider', 'openai']);
-    process.env.OPENAI_API_KEY = env.OPENAI_API_KEY;
+    await run(['scan', '.']);
+    const result = await run(['process', '.', '--provider', 'openai'], { OPENAI_API_KEY: '' });
     expect(result.code).toBe(1);
     expect(result.out).toContain('No API key found for openai');
   });
 });
 
 describe('config file', () => {
-  it.skipIf(process.platform === 'win32')('is not created by scanning', () => {
+  it.skipIf(process.platform === 'win32')('is not created by scanning', async () => {
     project = makeProject({ 'app.ts': SOURCE });
-    run(['scan', '.']);
+    await run(['scan', '.']);
     expect(existsSync(join(home, '.config', 'vibeshield', 'config.json'))).toBe(false);
     expect(statSync(join(project, '.vibeshield')).isDirectory()).toBe(true);
   });
