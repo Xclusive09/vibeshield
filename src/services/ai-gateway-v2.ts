@@ -1,11 +1,10 @@
-import { generateObject } from "ai";
-import { createOpenAI } from "@ai-sdk/openai";
-import { createAnthropic } from "@ai-sdk/anthropic";
-import { createGoogleGenerativeAI } from "@ai-sdk/google";
-import type { LanguageModelV1 } from "@ai-sdk/provider";
-import { z } from "zod";
-import { ConfigManager, type LlmProvider } from "./config-manager.js";
-import type { AiInvestigateResult, TriageResult, RevalidateResult } from "../types/index.js";
+import { generateObject, type LanguageModel } from 'ai';
+import { createOpenAI } from '@ai-sdk/openai';
+import { createAnthropic } from '@ai-sdk/anthropic';
+import { createGoogleGenerativeAI } from '@ai-sdk/google';
+import { z } from 'zod';
+import { ConfigManager, type LlmProvider } from './config-manager.js';
+import type { AiInvestigateResult, TriageResult, RevalidateResult } from '../types/index.js';
 
 const INVESTIGATE_PROMPT = `You are a senior Application Security Engineer auditing a potential codebase vulnerability discovered by our AST engine.
 
@@ -98,14 +97,17 @@ export class AiGateway {
 
   constructor(options?: AiGatewayOptions) {
     // Get provider from options, config, or default
-    this.provider = options?.provider || ConfigManager.loadConfig()?.provider || "gemini";
+    this.provider = options?.provider || ConfigManager.loadConfig()?.provider || 'gemini';
 
     // Get API key with fallback chain
-    this.apiKey = options?.apiKey || ConfigManager.getApiKey(this.provider);
+    this.apiKey = ConfigManager.getApiKey(this.provider, options?.apiKey);
 
     // Get model
     this.model = options?.model || ConfigManager.getModel(this.provider);
-    this.triageModel = options?.triageModel || this.getDefaultTriageModel();
+    this.triageModel =
+      options?.triageModel ||
+      ConfigManager.loadConfig()?.triageModel ||
+      this.getDefaultTriageModel();
 
     // Get base URL (for Ollama)
     this.baseUrl = options?.baseUrl || ConfigManager.getBaseUrl(this.provider);
@@ -114,7 +116,7 @@ export class AiGateway {
     this.concurrency = options?.concurrency || ConfigManager.getConcurrency();
 
     // Validate configuration
-    const validation = ConfigManager.validateConfig(this.provider);
+    const validation = ConfigManager.validateConfig(this.provider, this.apiKey);
     if (!validation.valid) {
       throw new Error(validation.error);
     }
@@ -122,45 +124,42 @@ export class AiGateway {
 
   private getDefaultTriageModel(): string {
     const triageModels: Record<LlmProvider, string> = {
-      openai: "gpt-4o-mini",
-      anthropic: "claude-3-haiku-20240307",
-      gemini: "gemini-2.0-flash-lite",
-      ollama: "deepseek-coder",
+      openai: 'gpt-4o-mini',
+      anthropic: 'claude-haiku-5-5',
+      gemini: 'gemini-2.5-flash-lite',
+      // Local models: reuse the investigation model so nothing extra has to be pulled.
+      ollama: this.model,
     };
     return triageModels[this.provider];
   }
 
-  private getLanguageModel(): LanguageModelV1 {
+  private getOllamaBaseUrl(): string {
+    const base = (this.baseUrl || 'http://localhost:11434').replace(/\/+$/, '');
+    return base.endsWith('/v1') ? base : `${base}/v1`;
+  }
+
+  private getLanguageModel(modelId: string = this.model): LanguageModel {
     switch (this.provider) {
-      case "openai":
-        return createOpenAI({ apiKey: this.apiKey })(this.model) as unknown as LanguageModelV1;
-      case "anthropic":
-        return createAnthropic({ apiKey: this.apiKey })(this.model) as unknown as LanguageModelV1;
-      case "gemini":
-        return createGoogleGenerativeAI({ apiKey: this.apiKey })(this.model) as unknown as LanguageModelV1;
-      case "ollama":
-        return createOpenAI({ apiKey: "ollama", baseURL: this.baseUrl || "http://localhost:11434/v1" })(this.model) as unknown as LanguageModelV1;
+      case 'openai':
+        return createOpenAI({ apiKey: this.apiKey })(modelId);
+      case 'anthropic':
+        return createAnthropic({ apiKey: this.apiKey })(modelId);
+      case 'gemini':
+        return createGoogleGenerativeAI({ apiKey: this.apiKey })(modelId);
+      case 'ollama':
+        // Ollama only speaks the OpenAI chat-completions dialect, not the Responses API.
+        return createOpenAI({ apiKey: 'ollama', baseURL: this.getOllamaBaseUrl() }).chat(modelId);
       default:
         throw new Error(`Unsupported provider: ${this.provider}`);
     }
   }
 
-  private getLanguageModelForTriage(): LanguageModelV1 {
-    switch (this.provider) {
-      case "openai":
-        return createOpenAI({ apiKey: this.apiKey })(this.triageModel) as unknown as LanguageModelV1;
-      case "anthropic":
-        return createAnthropic({ apiKey: this.apiKey })(this.triageModel) as unknown as LanguageModelV1;
-      case "gemini":
-        return createGoogleGenerativeAI({ apiKey: this.apiKey })(this.triageModel) as unknown as LanguageModelV1;
-      case "ollama":
-        return createOpenAI({ apiKey: "ollama", baseURL: this.baseUrl || "http://localhost:11434/v1" })(this.triageModel) as unknown as LanguageModelV1;
-      default:
-        throw new Error(`Unsupported provider: ${this.provider}`);
-    }
-  }
-
-  async investigate(filePath: string, ruleId: string, snippet: string, context: string): Promise<AiInvestigateResult> {
+  async investigate(
+    filePath: string,
+    ruleId: string,
+    snippet: string,
+    context: string,
+  ): Promise<AiInvestigateResult> {
     const prompt = fillPrompt(INVESTIGATE_PROMPT, { filePath, ruleId, snippet, context });
 
     const schema = z.object({
@@ -178,16 +177,26 @@ export class AiGateway {
     return object;
   }
 
-  async triage(ruleId: string, filePath: string, vulnerabilityDescription: string, snippet: string): Promise<TriageResult> {
-    const prompt = fillPrompt(TRIAGE_PROMPT, { ruleId, filePath, vulnerabilityDescription, snippet });
+  async triage(
+    ruleId: string,
+    filePath: string,
+    vulnerabilityDescription: string,
+    snippet: string,
+  ): Promise<TriageResult> {
+    const prompt = fillPrompt(TRIAGE_PROMPT, {
+      ruleId,
+      filePath,
+      vulnerabilityDescription,
+      snippet,
+    });
 
     const schema = z.object({
-      severity: z.enum(["P0", "P1", "P2", "LOW"]),
+      severity: z.enum(['P0', 'P1', 'P2', 'LOW']),
       reasoning: z.string(),
     });
 
     const { object } = await generateObject({
-      model: this.getLanguageModelForTriage(),
+      model: this.getLanguageModel(this.triageModel),
       prompt,
       schema,
     });
@@ -201,7 +210,7 @@ export class AiGateway {
     vulnerabilityDescription: string,
     recommendedFix: string,
     snippet: string,
-    context: string
+    context: string,
   ): Promise<RevalidateResult> {
     const prompt = fillPrompt(REVALIDATE_PROMPT, {
       ruleId,

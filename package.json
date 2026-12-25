@@ -1,6 +1,6 @@
 {
   "name": "@xclusive/vibeshield",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Hybrid (AST + LLM) security scanner with multi-provider support for OpenAI, Anthropic, Google Gemini, and local Ollama",
   "type": "module",
   "main": "dist/index.js",
@@ -35,16 +35,16 @@
     "sast",
     "appsec"
   ],
-  "author": "xclusive <youremail@example.com>",
+  "author": "xclusive",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/xclusive/vibeshield.git"
+    "url": "git+https://github.com/Xclusive09/vibeshield.git"
   },
   "bugs": {
-    "url": "https://github.com/xclusive/vibeshield/issues"
+    "url": "https://github.com/Xclusive09/vibeshield/issues"
   },
-  "homepage": "https://github.com/xclusive/vibeshield#readme",
+  "homepage": "https://github.com/Xclusive09/vibeshield#readme",
   "engines": {
     "node": ">=18"
   },
@@ -53,10 +53,10 @@
   ],
   "dependencies": {
     "@ai-sdk/anthropic": "^3.0.75",
-    "@ai-sdk/google": "^1.2.0",
+    "@ai-sdk/google": "^3.0.156",
     "@ai-sdk/openai": "^3.0.61",
     "@typescript-eslint/typescript-estree": "^8.0.0",
-    "ai": "^4.2.0",
+    "ai": "^6.0.353",
     "chalk": "^5.4.0",
     "commander": "^12.1.0",
     "dotenv": "^16.4.7",
@@ -74,9 +74,9 @@
     "husky": "^9.1.7",
     "lint-staged": "^16.4.0",
     "prettier": "^3.8.3",
-    "typescript-eslint": "^8.59.2",
     "tsup": "^8.3.5",
-    "typescript": "^5.7.3"
+    "typescript": "^5.7.3",
+    "typescript-eslint": "^8.59.2"
   },
   "lint-staged": {
     "*.{js,cjs,mjs,ts}": [
