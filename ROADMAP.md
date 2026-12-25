@@ -74,20 +74,20 @@ Goal: a new user gets a result from a single command, and a team can block a pul
 
 Goal: catch known-bad and suspicious packages before they are trusted. New command: `vibeshield deps`.
 
-- [ ] Lockfile parsers behind one interface, starting with npm (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`) and Python (`requirements.txt`, `poetry.lock`, `uv.lock`).
-- [ ] Look every package and version up in OSV.dev for known vulnerabilities and known-malicious reports. Batch the requests and cache the answers.
-- [ ] Offline behaviour signals for npm packages already in `node_modules`:
+- [x] Lockfile parsers behind one interface, starting with npm (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`) and Python (`requirements.txt`, `poetry.lock`, `uv.lock`).
+- [x] Look every package and version up in OSV.dev for known vulnerabilities and known-malicious reports. Batch the requests and cache the answers.
+- [x] Offline behaviour signals for npm packages already in `node_modules`:
   - install scripts (`preinstall`, `install`, `postinstall`);
   - obfuscated or encoded payloads (long base64 or hex strings, `eval` of decoded data);
   - network, shell, or credential-file access (`~/.ssh`, `~/.aws`, `.env`, browser profiles);
   - name within one or two edits of a popular package.
-- [ ] Registry signals: version published in the last few days, recent maintainer change, missing source repository.
-- [ ] A risk score per package built from those signals, with the reasons listed.
-- [ ] LLM review only for packages above a score threshold, with the suspicious files as context.
-- [ ] Version diff review: when a lockfile change bumps a package, fetch both tarballs and review what changed between them.
-- [ ] Add Go (`go.sum`), Rust (`Cargo.lock`), Ruby (`Gemfile.lock`), PHP (`composer.lock`) and Java (Maven, Gradle) parsers with OSV lookup.
-- [ ] Dependency findings in Markdown, JSON and SARIF, and covered by `--fail-on`.
-- [ ] Test corpus: a set of real, known-malicious package samples (stored inert) plus popular clean packages.
+- [x] Registry signals: version published in the last few days, recent maintainer change, missing source repository.
+- [x] A risk score per package built from those signals, with the reasons listed.
+- [x] LLM review only for packages above a score threshold, with the suspicious files as context.
+- [x] Version diff review: when a lockfile change bumps a package, fetch both tarballs and review what changed between them.
+- [x] Add Go (`go.sum`), Rust (`Cargo.lock`), Ruby (`Gemfile.lock`), PHP (`composer.lock`) and Java (Maven, Gradle) parsers with OSV lookup. (Maven: literal versions in `pom.xml` only, no transitive resolution.)
+- [x] Dependency findings in Markdown, JSON and SARIF, and covered by `--fail-on`.
+- [x] Test corpus: synthetic packages shaped like documented attacks, plus legitimate look-alikes. (Real malware samples are deliberately not stored in the repo; measuring against a real corpus is still to do.)
 
 **Done when:** on the test corpus, the detection rate and false-positive rate are measured and written in the README, and `vibeshield deps` runs in CI on a lockfile-only change.
 

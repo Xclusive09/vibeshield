@@ -103,7 +103,7 @@ jobs:
           fail-on: P1
 ```
 
-The action writes the report to the job summary and uploads SARIF to GitHub code scanning. Add `diff: origin/main` (with `fetch-depth: 0` on checkout) to scan only changed files.
+The action writes the report to the job summary and uploads SARIF to GitHub code scanning. Add `diff: origin/main` (with `fetch-depth: 0` on checkout) to scan only changed files, and `deps: true` to run the dependency check in the same job.
 
 ### Adopting it on an existing codebase
 
@@ -155,6 +155,55 @@ Reports:
   .vibeshield/data/3f9a1c2b7d10/report.json
   .vibeshield/data/3f9a1c2b7d10/report.sarif.json
 ```
+
+## Checking dependencies
+
+`vibeshield deps` looks at what you install, not at what you wrote:
+
+```bash
+vibeshield deps                      # every lockfile in the project
+vibeshield deps --diff origin/main   # also review packages added or bumped since main
+vibeshield deps --fail-on P1         # exit 2 on a P0/P1 finding, or if a check could not run
+```
+
+It runs three checks:
+
+1. **Known bad.** Every package and version is looked up in [OSV.dev](https://osv.dev) for known vulnerabilities and for reports of malicious code. A known-malicious package is always P0.
+2. **Behaviour.** npm packages in `node_modules` are read as text and scored on signals such as an install script that reads SSH keys or registry tokens, a payload that is decoded and then executed, downloaded code piped into a shell, environment variables sent to a webhook, or a name one typo away from a popular package. For packages that already look odd, the registry adds when the version was published and whether the publisher changed.
+3. **What changed.** With `--diff`, packages that are new or bumped are downloaded from the registry, unpacked in memory and compared with the previous version, so an install script that appears in a patch release stands out. This works in CI without `node_modules`.
+
+If an LLM provider is configured, suspicious packages get a second opinion; `--no-llm` turns that off. A model can dismiss a soft finding, but never one backed by a hard signal (such as an install script that reads credential files).
+
+Supported lockfiles:
+
+| Ecosystem | Files                                                        | Checks                             |
+| --------- | ------------------------------------------------------------ | ---------------------------------- |
+| npm       | `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`           | known bad, behaviour, what changed |
+| Python    | `requirements*.txt` (pinned lines), `poetry.lock`, `uv.lock` | known bad                          |
+| Go        | `go.sum`                                                     | known bad                          |
+| Rust      | `Cargo.lock`                                                 | known bad                          |
+| Ruby      | `Gemfile.lock`                                               | known bad                          |
+| PHP       | `composer.lock`                                              | known bad                          |
+| Java      | `gradle.lockfile`, `pom.xml` (literal versions only)         | known bad                          |
+
+What you should know:
+
+- **Nothing is executed.** Package code is only ever read as text.
+- **What leaves your machine:** package names and versions go to OSV.dev and the npm registry. `--offline` sends nothing, and then only the behaviour check on installed packages runs.
+- **Incomplete is not clean.** If a lookup fails, the report says which check could not run, and `--fail-on` treats that as a failure.
+- **Behaviour checks from `node_modules` need `package-lock.json`.** With pnpm or yarn lockfiles, use `--diff` to review changed packages from the registry.
+
+### How well does the behaviour check work?
+
+Measured by the test suite on a small synthetic corpus, not on real malware: 6 packages written to have the shape of documented npm attacks, and 8 legitimate look-alikes (an HTTP client, a native addon, a CLI that spawns processes, a tool that downloads its binary at install time, a cloud SDK, and so on).
+
+| Corpus                                               | Result |
+| ---------------------------------------------------- | ------ |
+| Malicious-shaped packages flagged                    | 6 of 6 |
+| Legitimate look-alikes flagged                       | 0 of 8 |
+| This repository's own 324 installed packages flagged | 0      |
+
+Treat these as a floor on obvious cases, not as a detection rate for real attacks. Heuristics like these cannot tell a legitimate install-time download from a malicious one; that case is scored below the reporting threshold on its own and is what `--diff` and the LLM review are for.
 
 ## CLI Commands Reference
 
