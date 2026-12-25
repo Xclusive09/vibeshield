@@ -1,35 +1,20 @@
-import { Command } from "commander";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { dirname } from "node:path";
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
-
-let version = "1.0.0-MVP";
-try {
-  const pkgPath = join(__dirname, "../package.json");
-  const pkg = JSON.parse(readFileSync(pkgPath, "utf-8"));
-  version = pkg.version;
-} catch {
-  // ignore
-}
+import { Command } from 'commander';
+import { VERSION } from './version.js';
 
 const program = new Command();
 
 program
-  .name("vibeshield")
-  .description("Hybrid (AST + LLM) security scanner for detecting application vulnerabilities")
-  .version(version)
-  .option("--provider <provider>", "LLM provider (openai, anthropic, gemini, ollama)")
-  .option("--api-key <key>", "API key for the LLM provider (masked for security)")
-  .option("--model <model>", "LLM model to use for investigation")
-  .option("--triage-model <model>", "LLM model to use for triage")
-  .option("--base-url <url>", "Base URL for Ollama or custom LLM endpoint")
-  .option("--concurrency <number>", "Max concurrent API requests", "5")
+  .name('vibeshield')
+  .description('Hybrid (AST + LLM) security scanner for detecting application vulnerabilities')
+  .version(VERSION)
+  .option('--provider <provider>', 'LLM provider (openai, anthropic, gemini, ollama)')
+  .option('--api-key <key>', 'API key for the LLM provider (masked for security)')
+  .option('--model <model>', 'LLM model to use for investigation')
+  .option('--triage-model <model>', 'LLM model to use for triage')
+  .option('--base-url <url>', 'Base URL for Ollama or custom LLM endpoint')
+  .option('--concurrency <number>', 'Max concurrent API requests (default: from config, else 5)')
   .addHelpText(
-    "after",
+    'after',
     `
 Examples:
   $ vibeshield init                    # Configure your API key and provider
@@ -61,15 +46,15 @@ Environment Variables:
   VIBESHIELD_MODEL            Default model for investigation
   VIBESHIELD_BASE_URL         Base URL for Ollama or custom endpoints
   VIBESHIELD_CONCURRENCY      Max parallel API requests (default: 5)
-`
+`,
   );
 
-import { scanCommand } from "./commands/scan.js";
-import { processCommand } from "./commands/process.js";
-import { triageCommand } from "./commands/triage.js";
-import { revalidateCommand } from "./commands/revalidate.js";
-import { reportCommand } from "./commands/report.js";
-import { initCommand } from "./commands/init.js";
+import { scanCommand } from './commands/scan.js';
+import { processCommand } from './commands/process.js';
+import { triageCommand } from './commands/triage.js';
+import { revalidateCommand } from './commands/revalidate.js';
+import { reportCommand } from './commands/report.js';
+import { initCommand } from './commands/init.js';
 
 program.addCommand(initCommand);
 program.addCommand(scanCommand);
