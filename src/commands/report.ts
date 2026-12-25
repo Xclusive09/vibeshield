@@ -6,7 +6,11 @@ import { loadConfig, getProjectDir, readStateFile } from '../config.js';
 import type { Finding } from '../types/index.js';
 import { REPO_URL, VERSION } from '../version.js';
 
-function generateMarkdown(findings: Finding[], projectId: string, scannedAt: string): string {
+export function generateMarkdown(
+  findings: Finding[],
+  projectId: string,
+  scannedAt: string,
+): string {
   const confirmed = findings.filter((f) => f.status === 'CONFIRMED');
   const falsePositives = findings.filter((f) => f.status === 'FALSE_POSITIVE');
   const unreviewed = findings.filter((f) => f.status === 'UNREVIEWED');
@@ -94,7 +98,7 @@ function generateMarkdown(findings: Finding[], projectId: string, scannedAt: str
   return lines.join('\n');
 }
 
-function generateSarif(findings: Finding[]): Record<string, unknown> {
+export function generateSarif(findings: Finding[]): Record<string, unknown> {
   const confirmed = findings.filter((f) => f.status === 'CONFIRMED');
 
   const ruleIds = [...new Set(confirmed.map((f) => f.ruleId))];
