@@ -1,5 +1,5 @@
 name: Vibeshield Security Scan
-description: Run the Vibeshield hybrid (AST + LLM) security scanner and upload the results to GitHub code scanning.
+description: AI-assisted development has changed how software gets built. Developers ship faster, but insecure coding patterns can slip into production just as quickly. VibeShield helps development teams identify and investigate potential security vulnerabilities through a hybrid scanning engine that combines local static analysis with targeted AI-powered security reviews.
 author: xclusive
 branding:
   icon: shield
